@@ -3,7 +3,7 @@
 A free, open-source chess site for phones and desktop: play people online,
 play human-like bots, review games with Stockfish, solve puzzles.
 
-**Live:** https://woodpusher.riftbound-town-server.workers.dev
+**Live:** https://woodpusher.pages.dev (also https://woodpusher.riftbound-town-server.workers.dev)
 
 - Rules: [chess.js](https://github.com/jhlywa/chess.js) · Board: [chessground](https://github.com/lichess-org/chessground)
 - Bots: [Maia-3](https://github.com/CSSLab/maia3) (5M) running in your browser via [maia3-js](https://www.npmjs.com/package/maia3-js)

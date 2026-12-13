@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "tsc --noEmit -p tsconfig.json && vite build",
     "test": "vitest run",
-    "deploy": "npm run build && wrangler deploy"
+    "deploy": "npm run build && wrangler deploy && node scripts/build-pages.mjs && cd dist && wrangler pages deploy pages --project-name woodpusher --branch main --commit-dirty=true"
   },
   "dependencies": {
     "chess.js": "^1.4.0",

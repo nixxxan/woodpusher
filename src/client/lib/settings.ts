@@ -10,7 +10,7 @@ export interface Settings {
   autoQueen: "always" | "premove" | "never";
   board: "walnut" | "maple" | "slate" | "newsprint";
   confirmResign: boolean;
-  theme: "light" | "dark" | "system";
+  theme: "dark" | "light";
   zenMode: boolean;
 }
 
@@ -24,7 +24,7 @@ const DEFAULTS: Settings = {
   autoQueen: "premove",
   board: "walnut",
   confirmResign: true,
-  theme: "system",
+  theme: "dark",
   zenMode: false,
 };
 
@@ -65,7 +65,7 @@ export const settings = {
 export function applyTheme() {
   if (typeof document === "undefined") return;
   const s = current;
-  const dark = s.theme === "dark" || (s.theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+  const dark = s.theme !== "light";
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   document.documentElement.dataset.board = s.board;
 }
