@@ -29,7 +29,7 @@ function BotPlayInner({ bot, query }: { bot: Bot; query: URLSearchParams }) {
   const { session, game } = useMemo(() => {
     const session = new GameSession(tc);
     // ?moves=e2e4,e7e5: start from an opening line (from the openings page).
-    const line = (query.get("moves") ?? "").split(",").filter((u) => /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(u)).slice(0, 40);
+    const line = (query.get("moves") ?? "").split(",").filter((u) => /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(u)).slice(0, 60); // the openings page allows up to 60
     if (line.length) session.preload(line);
     const game = new BotGame(session, bot, opposite(color), myRating(tc), coach);
     return { session, game };
@@ -78,7 +78,7 @@ function BotPlayInner({ bot, query }: { bot: Bot; query: URLSearchParams }) {
       premoveTick={game.premoveTick}
       shapes={game.hintShapes}
       onUserMove={(u) => session.move(u) !== null}
-      allowDrawOffer={session.plies.length >= 10}
+      allowDrawOffer={session.played >= 10}
       onDrawOffer={() => game.respondToDraw()}
       controls={
         <>
@@ -89,11 +89,10 @@ function BotPlayInner({ bot, query }: { bot: Bot; query: URLSearchParams }) {
         )}
         <button
             class="btn-quiet"
-            disabled={!session.plies.some((p) => p.color === color) || session.turn !== color || game.thinking}
+            disabled={!session.plies.slice(session.preloaded).some((p) => p.color === color) || session.turn !== color || game.thinking}
             onClick={() => {
               const n = session.turn === color ? 2 : 1;
-              session.takeback(Math.min(n, session.plies.length));
-              game.system("You took back a move.");
+              if (session.takeback(n) > 0) game.system("You took back a move.");
             }}
           >
             <Icon name="undo" /> Take back

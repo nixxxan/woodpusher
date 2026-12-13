@@ -38,6 +38,11 @@ describe("lessons", () => {
   for (const lesson of LESSONS) {
     lesson.steps.forEach((step, i) => {
       it(`${lesson.id} step ${i + 1} can be completed every accepted way`, () => {
+        // A step ends on the player's move, and "Show me" always has an answer.
+        expect(step.moves.length % 2).toBe(1);
+        const fresh = new StepRun(step);
+        expect(fresh.example()).toBeTruthy();
+        expect(fresh.accepts(fresh.example()!)).toBe(true);
         // Replies are strings, player moves come first.
         step.moves.forEach((m, k) => {
           if (k % 2 === 1) expect(typeof m === "string" && m !== "mate" && m !== "safe").toBe(true);
@@ -56,11 +61,47 @@ describe("lessons", () => {
     });
   }
 
-  it("a 'safe' step refuses a move that allows mate", () => {
+  it("the back-rank defence wants an escape square, not a spite check", () => {
     const step = LESSONS.find((l) => l.id === "back-rank")!.steps[2];
     const run = new StepRun(step);
     expect(run.accepts("b1c2")).toBe(false); // Re1 is still mate
+    expect(run.accepts("b1h7")).toBe(false); // gives the bishop away
+    expect(run.accepts("b1e4")).toBe(false);
     expect(run.accepts("h2h3")).toBe(true);
+    expect(run.example()).toBe("h2h3");
+  });
+
+  it("a 'safe' step refuses a move that allows mate", () => {
+    const run = new StepRun({ fen: "4r1k1/5ppp/8/8/8/8/5PPP/1B4K1 w - - 0 1", text: "", moves: ["safe"], done: "" });
+    expect(run.accepts("b1c2")).toBe(false);
+    expect(run.accepts("h2h3")).toBe(true);
+  });
+
+  it("every step that says mate ends in mate", () => {
+    let checked = 0;
+    for (const l of LESSONS)
+      for (const step of l.steps) {
+        // "Re8 is mate.", "Mate." and so on: the step's own claim.
+        if (!/\bis mate\b|^Mate\b/.test(step.done)) continue;
+        checked++;
+        for (const p of paths(step.fen, step.moves)) {
+          const c = new Chess(step.fen);
+          for (const u of p) tryUci(c, u);
+          expect(c.isCheckmate(), `${l.id}: ${p.join(" ")}`).toBe(true);
+        }
+      }
+    expect(checked).toBeGreaterThanOrEqual(5);
+  });
+
+  it("lesson claims hold: the fork and pin pieces can't just take back", () => {
+    // Fork: after d5 nothing black can capture the pawn.
+    const fork = new Chess("7k/8/2n1r3/8/3P4/8/8/K7 w - - 0 1");
+    fork.move("d5");
+    expect(fork.moves({ verbose: true }).some((m) => m.to === "d5")).toBe(false);
+    // Pin: Bxc6+ is only a trade (bxc6).
+    const pin = new Chess("4k3/1p6/2n5/1B6/3P4/8/8/4K3 w - - 0 1");
+    pin.move("Bxc6+");
+    expect(pin.moves().includes("bxc6")).toBe(true);
   });
 
   it("a stalemating move is refused and named", () => {

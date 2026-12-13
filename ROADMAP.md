@@ -83,6 +83,22 @@ screenshots with a written critique, a deploy, and a read-only review by
 | 5 Online | Done: queue, challenge links, server rooms with server clocks, reconnects, rated games, chat filter, block, report, fair-play signals. Reviewed by agy (18 findings, all real); fixed. Tested by `scripts/online-smoke.mjs` (46 checks), `online-timing.mjs` (flag, first-move abort, abandonment) and `online-ui.mjs` (two browsers). |
 | 6 More | Done, deployed. Puzzles (~10,000 from the Lichess puzzle database, CC0; the server picks them and checks solutions for a Glicko-2 puzzle rating), leaderboards, friends, clubs, arena tournaments (hourly site arenas plus user and club arenas), an openings explorer (3,865 named positions from lichess-org/chess-openings, CC0, with practice against a bot from any line), six original interactive lessons, settings. Puzzles and community reviewed by agy (23 findings, all checked; fixed). Tested by `tests/puzzle.test.ts`, `tests/lessons.test.ts` (every accepted way through every lesson), `scripts/puzzles-ui.mjs`, `community-smoke.mjs` (36 checks, including a full arena game), `community-ui.mjs` and `learn-ui.mjs`. |
 
+### Fixed after the milestone 6 review (openings and lessons)
+
+agy reviewed the openings explorer, the lessons and the "start a bot game from a line" feature (read only; no edits). All 20 findings were real:
+
+- **Three lessons taught wrong chess**, and are corrected:
+  - In the pawn-fork step, d5 hung the pawn to the bishop. A rook now stands on e6, so nothing can take on d5.
+  - The "two attackers against one defender" step had no defender. Black's rook now defends from a8: Rd8+ Rxd8 Rxd8#.
+  - The pin step's knight was simply undefended, so Bxc6+ (correct) was rejected. A b7 pawn now protects it.
+  - The back-rank defence step accepted moves that gave a piece away and hinted f3. It now asks for an escape square, with h3 as the hint.
+  - "Your first moves" asked for a knight while expecting a bishop. It is now split into separate steps.
+- **Tests now check the lessons' claims:** every step ends on the player's move, "Show me" always has an accepted answer, every step that says "mate" ends in mate, and the fork and pin positions can't be answered by simply taking back.
+- **Games started from an opening line** no longer count the line as your moves. Abort stays available until you've moved, nothing is saved or uploaded for a game you resigned before moving, draw offers wait for real moves, Take back can't undo the line or the bot's reply, and the bot doesn't react to the line as if it had just been played.
+- **Openings:** continuations also show after a transposition (for example a Four Knights reached by 2.Nc3). No practice game is offered after a mate. The bot matches your rating once you're signed in. The page follows back/forward. Search shows each name once. Nothing claims "Unnamed line" while the names are loading. Only the opening name is announced to screen readers. The move limit is 60 on both pages.
+- **Lessons:** the check sound plays on checks, the stalemate note names the right side, the step count is read out, and the button spacing is fixed.
+- **Layout:** boards without an eval bar (openings, lessons, puzzles) no longer keep 30 px for one. They stack at 900 px like analysis, and never shrink below 260 px on short screens.
+
 ### Fixed after the milestone 6 review (puzzles and community)
 
 agy reviewed puzzles, leaderboards, friends, clubs and tournaments (read only; it made no edits). I checked all 23 findings against the code and fixed each one:

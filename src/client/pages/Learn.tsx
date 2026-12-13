@@ -76,6 +76,7 @@ export function LessonPage({ id }: { id: string }) {
 function LessonPlayer({ lesson }: { lesson: Lesson }) {
   const [stepNo, setStepNo] = useState(0);
   const step = lesson.steps[stepNo];
+  const side = step.fen.split(" ")[1] === "w" ? "white" : "black";
   const run = useRef(new StepRun(step));
   const [fen, setFen] = useState(step.fen);
   const [lastMove, setLastMove] = useState<[string, string] | undefined>();
@@ -107,12 +108,14 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
     if (res.kind === "wrong") {
       setNote({
         kind: "bad",
-        text: res.stalemate ? "That's stalemate: Black has no legal move but isn't in check, so it's a draw. Try another." : "Not quite. Have another look.",
+        text: res.stalemate
+          ? `That's stalemate: ${side === "white" ? "Black" : "White"} has no legal move but isn't in check, so it's a draw. Try another.`
+          : "Not quite. Have another look.",
       });
       return false;
     }
     setHint(false);
-    playMoveSound(res.move, !res.reply && r.chess.inCheck());
+    playMoveSound(res.move, /[+#]/.test(res.move.san));
     if (res.reply) {
       // Show our move, then the reply.
       const reply = res.reply;
@@ -131,13 +134,15 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
       setFen(r.chess.fen());
       setLastMove([res.move.from, res.move.to]);
     }
-    if (res.done) {
+    const finish = () => {
       setFinished(true);
       setNote({ kind: "good", text: step.done });
       if (stepNo === lesson.steps.length - 1) markDone(lesson.id);
-    } else {
-      setNote({ kind: "good", text: "Right. Keep going." });
-    }
+    };
+    if (!res.done) setNote({ kind: "good", text: "Right. Keep going." });
+    // A step that ends on a reply finishes once the reply is on the board.
+    else if (res.reply) timers.current.push(window.setTimeout(finish, 520));
+    else finish();
     return true;
   };
 
@@ -151,7 +156,6 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
   const idx = LESSONS.indexOf(lesson);
   const nextLesson = LESSONS[idx + 1];
   const lastStep = stepNo === lesson.steps.length - 1;
-  const side = step.fen.split(" ")[1] === "w" ? "white" : "black";
 
   return (
     <div class="analysis-layout lesson-layout">
@@ -163,11 +167,12 @@ function LessonPlayer({ lesson }: { lesson: Lesson }) {
           <div class="lesson-head">
             <a class="hub-kicker" href="/learn">Lessons</a>
             <h1 class="lesson-h1">{lesson.title}</h1>
-            <ol class="step-dots" aria-label={`Step ${stepNo + 1} of ${lesson.steps.length}`}>
+            <ol class="step-dots" aria-hidden="true">
               {lesson.steps.map((_, i) => (
-                <li class={i < stepNo || (i === stepNo && finished) ? "done" : i === stepNo ? "now" : ""} aria-hidden="true" />
+                <li class={i < stepNo || (i === stepNo && finished) ? "done" : i === stepNo ? "now" : ""} />
               ))}
             </ol>
+            <p class="sr-only">Step {stepNo + 1} of {lesson.steps.length}</p>
           </div>
           <p class="lesson-explain">{step.text}</p>
           <p role="status" class={"puzzle-note " + (note?.kind ?? "")}>{note?.text ?? `${side === "white" ? "White" : "Black"} to play.`}</p>

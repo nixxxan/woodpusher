@@ -35,6 +35,10 @@ export class GameSession {
   lastMoveAt = 0;
   /** Moves played before the game began (an opening line); not timed, not undoable. */
   preloaded = 0;
+  /** Moves played in this game, not counting an opening line it started from. */
+  get played() {
+    return this.plies.length - this.preloaded;
+  }
 
   constructor(tc: TimeControl | null, fen = START_FEN) {
     this.startFen = fen;
@@ -154,18 +158,22 @@ export class GameSession {
   }
 
   /** Take back the last `n` plies (only for casual bot games). */
-  takeback(n: number) {
-    if (this.end) return;
+  /** Undo up to n moves (never the preloaded line); returns how many were undone. */
+  takeback(n: number): number {
+    if (this.end) return 0;
     const now = performance.now();
     if (this.clock) this.clock = stop(this.clock, now);
+    let undone = 0;
     for (let i = 0; i < n && this.plies.length > this.preloaded; i++) {
       this.chess.undo();
       this.plies.pop();
+      undone++;
     }
     // Clocks run again only once both sides have moved, for the side to move.
     if (this.clock && this.plies.length - this.preloaded >= 2) this.clock = start(this.clock, this.turn, now);
     this.ensureTicking();
     this.emit();
+    return undone;
   }
 
   finish(end: GameEnd) {

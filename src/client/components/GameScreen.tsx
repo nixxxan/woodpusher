@@ -56,7 +56,7 @@ export function GameScreen(p: GameScreenProps) {
   useEffect(() => {
     // A new move snaps the view back to live.
     setViewPly(null);
-    if (confirm === "abort" && s.plies.length >= 2) setConfirm(null);
+    if (confirm === "abort" && s.played >= 2) setConfirm(null);
   }, [s.plies.length]);
 
   useEffect(() => {
@@ -182,12 +182,12 @@ export function GameScreen(p: GameScreenProps) {
                 <button
                   class="btn-quiet"
                   onClick={() => {
-                    const c = s.plies.length < 2 ? "abort" : "resign";
+                    const c = s.played < 2 ? "abort" : "resign";
                     if (settings.get().confirmResign) setConfirm(c);
                     else act(c);
                   }}
                 >
-                  <Icon name="flag" /> {s.plies.length < 2 ? "Abort" : "Resign"}
+                  <Icon name="flag" /> {s.played < 2 ? "Abort" : "Resign"}
                 </button>
               )}
             </div>
@@ -201,7 +201,7 @@ export function GameScreen(p: GameScreenProps) {
   function act(kind: "resign" | "abort") {
     if (kind === "abort") {
       // Only abort while it's still allowed; never silently turn it into a resignation.
-      if (s.plies.length < 2) (p.onAbort ? p.onAbort() : s.abort());
+      if (s.played < 2) (p.onAbort ? p.onAbort() : s.abort());
       return;
     }
     if (p.onResign) p.onResign();

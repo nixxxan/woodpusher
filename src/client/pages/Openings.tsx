@@ -7,7 +7,7 @@ import { Board } from "../components/Board";
 import { Icon, MoveList, NavButtons } from "../components/GameParts";
 import { START_FEN, tryUci, uciOf } from "../../shared/game";
 import { BOTS } from "../../shared/bots";
-import { myRating } from "../lib/me";
+import { myRating, useMe } from "../lib/me";
 import { playMoveSound } from "../lib/sound";
 
 /** [eco, name, "e2e4 e7e5 …", epd] */
@@ -49,12 +49,15 @@ const STARTS = [
   "English Opening",
 ];
 
+/** As many moves as a practice game accepts (BotPlay's ?moves= limit). */
+export const MAX_PLIES = 60;
+
 function parseLine(q: URLSearchParams): string[] {
   const raw = q.get("line");
   if (!raw) return [];
   const c = new Chess();
   const out: string[] = [];
-  for (const u of raw.split(",").slice(0, 60)) {
+  for (const u of raw.split(",").slice(0, MAX_PLIES)) {
     const m = tryUci(c, u);
     if (!m || uciOf(m) !== u) break;
     out.push(u);
@@ -86,6 +89,13 @@ export function Openings({ query }: { query: URLSearchParams }) {
   const [ply, setPly] = useState(line.length);
   const [search, setSearch] = useState("");
   const [flip, setFlip] = useState(false);
+  const me = useMe();
+
+  // Back/forward or a link to another line while on this page.
+  const wanted = query.get("line") ?? "";
+  useEffect(() => {
+    if (wanted !== line.slice(0, ply).join(",")) go(parseLine(query));
+  }, [wanted]);
 
   useEffect(() => {
     let live = true;
@@ -131,21 +141,18 @@ export function Openings({ query }: { query: URLSearchParams }) {
   const current = nameAt >= 0 ? steps[nameAt].named! : null;
   const beyond = nameAt >= 0 ? ply - nameAt : 0;
 
-  // Named lines that continue from here, grouped by the next move.
+  // Named lines that continue from here, grouped by the next move. When the
+  // position was reached in another order (a transposition), the lines that
+  // continue from the named move order count too.
+  const routes = [shown];
+  if (current && beyond === 0 && current.moves.join(" ") !== shown.join(" ")) routes.push(current.moves);
   const next = useMemo(() => {
     if (!list) return [];
     const groups = new Map<string, { uci: string; best: Opening; count: number }>();
     for (const o of list) {
-      if (o.moves.length <= shown.length) continue;
-      let same = true;
-      for (let i = 0; i < shown.length; i++) {
-        if (o.moves[i] !== shown[i]) {
-          same = false;
-          break;
-        }
-      }
-      if (!same) continue;
-      const u = o.moves[shown.length];
+      const route = routes.find((r) => o.moves.length > r.length && r.every((u, i) => o.moves[i] === u));
+      if (!route) continue;
+      const u = o.moves[route.length];
       const g = groups.get(u);
       if (!g) groups.set(u, { uci: u, best: o, count: 1 });
       else {
@@ -158,12 +165,21 @@ export function Openings({ query }: { query: URLSearchParams }) {
       .sort((a, b) => b.count - a.count)
       .slice(0, 12)
       .map((g) => ({ ...g, san: tryUci(new Chess(c.fen()), g.uci)?.san ?? g.uci }));
-  }, [list, shown.join(" "), here.fen]);
+  }, [list, routes.map((r) => r.join(" ")).join("|"), here.fen]);
 
   const results = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!list || q.length < 2) return [];
-    return list.filter((o) => o.name.toLowerCase().includes(q) || o.eco.toLowerCase() === q).slice(0, 40);
+    // One result per name: the shortest line that reaches it.
+    const seen = new Set<string>();
+    const out: Opening[] = [];
+    const hits = list.filter((o) => o.name.toLowerCase().includes(q) || o.eco.toLowerCase() === q).sort((a, b) => a.moves.length - b.moves.length);
+    for (const o of hits) {
+      if (seen.has(o.name)) continue;
+      seen.add(o.name);
+      out.push(o);
+    }
+    return out.sort((a, b) => a.eco.localeCompare(b.eco) || a.name.localeCompare(b.name)).slice(0, 40);
   }, [list, search]);
 
   const go = (moves: string[]) => {
@@ -174,6 +190,7 @@ export function Openings({ query }: { query: URLSearchParams }) {
     const c = new Chess(here.fen);
     const m = tryUci(c, uci);
     if (!m) return false;
+    if (ply >= MAX_PLIES) return false; // longer than any practice game can start from
     playMoveSound(m, c.inCheck());
     // Playing from an earlier move starts a new line from there.
     const kept = line.slice(0, ply);
@@ -186,7 +203,8 @@ export function Openings({ query }: { query: URLSearchParams }) {
   const bot = useMemo(() => {
     const r = myRating(null);
     return [...BOTS].sort((a, b) => Math.abs(a.elo - r) - Math.abs(b.elo - r))[0];
-  }, []);
+  }, [me]);
+  const over = new Chess(here.fen).isGameOver();
   const lineParam = shown.join(",");
 
   return (
@@ -195,17 +213,19 @@ export function Openings({ query }: { query: URLSearchParams }) {
         <Board fen={here.fen} orientation={flip ? "black" : "white"} movable="both" lastMove={here.last} onMove={play} />
       </div>
       <aside class="analysis-side">
-        <section class="panel opening-now" aria-live="polite">
+        <section class="panel opening-now">
           <div class="hub-kicker">Openings</div>
-          <h1 class="opening-name">
-            {ply === 0 ? "Starting position" : current ? current.name : "Unnamed line"}
-          </h1>
-          <p class="muted small">
-            {current && <span class="eco">{current.eco}</span>}
-            {current && beyond > 0 && ` · then ${beyond} more ${beyond === 1 ? "move" : "moves"}`}
-            {!current && ply > 0 && "No named opening matches this order of moves."}
-            {ply === 0 && "Play a move on the board, or pick a line below."}
-          </p>
+          <div aria-live="polite">
+            <h1 class="opening-name">
+              {ply === 0 ? "Starting position" : current ? current.name : !list && !error ? "Loading names…" : "Unnamed line"}
+            </h1>
+            <p class="muted small">
+              {current && <span class="eco">{current.eco}</span>}
+              {current && beyond > 0 && ` · then ${beyond} more ${beyond === 1 ? "move" : "moves"}`}
+              {!current && ply > 0 && list && "No named opening matches this order of moves."}
+              {ply === 0 && "Play a move on the board, or pick a line below."}
+            </p>
+          </div>
           <MoveList moves={steps.slice(1).map((s) => ({ san: s.san }))} current={ply} onSelect={setPly} />
           <NavButtons
             ply={ply}
@@ -218,14 +238,15 @@ export function Openings({ query }: { query: URLSearchParams }) {
               </>
             }
           />
-          {ply > 0 && (
+          {over && <p class="muted small opening-over">The game is over in this line, so there's nothing left to practise.</p>}
+          {ply > 0 && !over && (
             <div class="btn-row opening-actions">
               <a class="btn" href={`/play/bot/${bot.id}?color=white&moves=${lineParam}`}>Play it as White</a>
               <a class="btn-quiet" href={`/play/bot/${bot.id}?color=black&moves=${lineParam}`}>as Black</a>
               <a class="btn-quiet" href={`/analysis?${new URLSearchParams({ fen: START_FEN, moves: lineParam, title: current?.name ?? "Opening" })}`}>Analyse</a>
             </div>
           )}
-          {ply > 0 && <p class="muted small">Against {bot.name} ({bot.elo}), the bot nearest your rating, from this position.</p>}
+          {ply > 0 && !over && <p class="muted small">Against {bot.name} ({bot.elo}), the bot nearest your rating, from this position.</p>}
         </section>
 
         <section class="panel pad">
@@ -263,7 +284,8 @@ export function Openings({ query }: { query: URLSearchParams }) {
           />
           {search.trim().length >= 2 && (
             <ul class="plain-list search-results">
-              {results.length === 0 && <li class="muted small">Nothing by that name.</li>}
+              {!list && <li class="muted small">{error ? "The opening names didn't load." : "Loading…"}</li>}
+              {list && results.length === 0 && <li class="muted small">Nothing by that name.</li>}
               {results.map((o) => (
                 <li>
                   <button class="link-btn" onClick={() => go(o.moves)}>

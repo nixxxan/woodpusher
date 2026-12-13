@@ -916,10 +916,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brass); }
 .search-results li { padding: 0.15rem 0; }
 .link-btn { background: none; border: 0; padding: 0.15rem 0; color: var(--ink); cursor: pointer; font: inherit; text-align: left; }
 .link-btn:hover { color: var(--accent-2); text-decoration: underline; }
-@media (max-width: 760px) {
-  .openings-layout { --board-size: min(100vw - 2px, calc(100dvh - var(--topbar) - var(--tabbar) - 150px)); }
-  .opening-name { font-size: 1.2rem; }
-}
+
 
 /* ---------- learn ---------- */
 .learn { max-width: 860px; margin: 0 auto; }
@@ -947,9 +944,22 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brass); }
 .lesson-explain { line-height: 1.55; margin: 0 0 0.6rem; }
 .lesson-panel .puzzle-actions .btn-quiet svg { vertical-align: -3px; margin-right: 0.25rem; }
 @media (max-width: 760px) {
-  .lesson-layout { --board-size: min(100vw - 2px, calc(100dvh - var(--topbar) - var(--tabbar) - 190px)); }
   .lesson-row { grid-template-columns: 2.2rem 1fr; }
   .lesson-meta { grid-column: 2; }
 }
 .panel h2.field-label { margin-top: 0; }
 .opening-now > .muted.small { margin: 0; }
+.lesson-panel .puzzle-actions { padding: 0.5rem 0 0; }
+
+/* Boards without an eval bar (openings, lessons, puzzles): no room kept for one. */
+.openings-layout, .lesson-layout, .puzzle-layout { grid-template-columns: minmax(0, var(--board-size)) minmax(300px, 380px); }
+@media (max-width: 900px) {
+  .openings-layout, .lesson-layout, .puzzle-layout { grid-template-columns: 1fr; }
+  .openings-layout .analysis-board-col, .lesson-layout .analysis-board-col, .puzzle-layout .analysis-board-col { max-width: var(--board-size); }
+  /* Leave room for the opening name or the lesson text, but never shrink the board below a usable size. */
+  .openings-layout { --board-size: min(100vw - 2px, max(260px, calc(100dvh - var(--topbar) - var(--tabbar) - 150px))); }
+  .lesson-layout { --board-size: min(100vw - 2px, max(260px, calc(100dvh - var(--topbar) - var(--tabbar) - 190px))); }
+}
+@media (max-width: 760px) {
+  .opening-name { font-size: 1.2rem; }
+}

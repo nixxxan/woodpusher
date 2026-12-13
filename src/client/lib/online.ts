@@ -283,8 +283,8 @@ export class OnlineSession extends GameSession {
   sendChat(text: string): boolean {
     return this.send({ t: "chat", text });
   }
-  override takeback() {
-    // not offered in online games
+  override takeback(): number {
+    return 0; // not offered in online games
   }
 
   /** The server ends games on time; locally we only tell it a flag looks down. */

@@ -39,7 +39,7 @@ export function saveLocalGame(
   s: GameSession,
   meta: { opponent: string; opponentId?: string; opponentRating?: number; color: Color; kind: LocalGame["kind"] },
 ): LocalGame | null {
-  if (!s.end || s.end.reason === "aborted" || s.plies.length < 2) return null;
+  if (!s.end || s.end.reason === "aborted" || s.played < 2) return null;
   const date = new Date();
   const white = meta.color === "white" ? "You" : meta.opponent;
   const black = meta.color === "black" ? "You" : meta.opponent;

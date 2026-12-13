@@ -79,6 +79,8 @@ export class BotGame {
       recent = new Set(JSON.parse(localStorage.getItem(RECENT_KEY(bot.id)) ?? "[]"));
     } catch {}
     this.picker = new ChatPicker(bot, recent);
+    // A game that starts from an opening line has nothing to react to yet.
+    this.lastHandledPly = session.plies.length;
     this.unsub = session.subscribe(() => this.onSessionChange());
     void maia.preload().catch((e) => {
       this.error = "The bot engine failed to load: " + e.message;

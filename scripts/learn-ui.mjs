@@ -80,6 +80,24 @@ for (const [opts, label] of [
     const played = await page.locator(".movelist .mv:not(.empty)").count();
     check(played >= line.split(",").length, `the bot game starts after the opening moves (${played} moves on the list)`);
     await shot(P, "openings-bot");
+    // A transposition still shows the named continuations.
+    await page.goto(base + "/openings?line=e2e4,e7e5,b1c3,g8f6,g1f3,b8c6");
+    await page.waitForFunction(() => /Four Knights/.test(document.querySelector(".opening-name")?.textContent ?? ""));
+    check((await page.locator(".cont").count()) > 3, `a transposed Four Knights shows its continuations (${await page.locator(".cont").count()})`);
+    // A line that ends in mate has nothing to practise.
+    await page.fill("#op-search", "fool's mate");
+    await page.locator(".search-results .link-btn").first().click();
+    await page.waitForSelector(".opening-over");
+    check((await page.getByRole("link", { name: "Play it as White" }).count()) === 0, "no practice game is offered after mate");
+    await page.goto(base + "/openings?line=d2d4");
+    await page.waitForFunction(() => /Queen's Pawn/.test(document.querySelector(".opening-name")?.textContent ?? ""));
+    // A new line arriving through the address (back/forward) replaces the board's line.
+    await page.evaluate(() => {
+      history.pushState(null, "", "/openings?line=c2c4");
+      dispatchEvent(new PopStateEvent("popstate"));
+    });
+    const followed = await page.waitForFunction(() => /English/.test(document.querySelector(".opening-name")?.textContent ?? ""), null, { timeout: 4000 }).then(() => true, () => false);
+    check(followed, "the page follows a line change in the address");
   }
 
   // ---------- a lesson ----------
@@ -96,6 +114,8 @@ for (const [opts, label] of [
   await page.getByRole("button", { name: "Next step" }).click();
   await page.waitForSelector('.lesson-panel[data-step="1"][data-finished="0"]');
   await move(page, "d2d8");
+  await page.waitForTimeout(800); // Rxd8
+  await move(page, "d1d8");
   await page.waitForSelector('.lesson-panel[data-finished="1"]');
   await page.getByRole("button", { name: "Next step" }).click();
   await page.waitForSelector('.lesson-panel[data-step="2"]');
