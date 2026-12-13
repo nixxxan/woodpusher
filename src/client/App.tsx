@@ -14,6 +14,8 @@ import { Profile } from "./pages/Profile";
 import { Settings } from "./pages/Settings";
 import { OnlineSeek, FriendChallenge, ChallengePage } from "./pages/Online";
 import { OnlineGame } from "./pages/OnlineGame";
+import { Openings } from "./pages/Openings";
+import { Learn, LessonPage } from "./pages/Learn";
 import { Puzzles } from "./pages/Puzzles";
 import { CommunityHub, Leaderboard, Friends, Clubs, ClubPage, Tournaments, TournamentPage } from "./pages/Community";
 import "./lib/a11y";
@@ -43,6 +45,9 @@ export const routes: Route[] = [
   { path: "/challenge/:id", view: (p) => <ChallengePage id={p.id} />, title: "Challenge" },
   { path: "/game/:id", view: (p) => <OnlineGame id={p.id} />, title: "Online game", wide: true },
   { path: "/puzzles", view: (_p, q) => <Puzzles query={q} />, title: "Puzzles", wide: true },
+  { path: "/learn", view: () => <Learn />, title: "Learn" },
+  { path: "/learn/:id", view: (p) => <LessonPage id={p.id} />, title: "Lesson", wide: true },
+  { path: "/openings", view: (_p, q) => <Openings query={q} />, title: "Openings", wide: true },
   { path: "/community", view: () => <CommunityHub />, title: "Community" },
   { path: "/leaderboard", view: (_p, q) => <Leaderboard query={q} />, title: "Leaderboard" },
   { path: "/friends", view: () => <Friends />, title: "Friends" },

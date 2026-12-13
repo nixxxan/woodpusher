@@ -98,7 +98,7 @@ export class BotGame {
     this.say("greet", {}, true);
     if (this.coach)
       this.note(0, "info", `I'll watch your moves, warn you about threats and point out ${this.bot.name}'s slips. Press Hint if you're stuck.`);
-    this.evaluate(0);
+    this.evaluate(this.session.plies.length);
     if (this.session.turn === this.botColor) void this.playBotMove();
   }
 

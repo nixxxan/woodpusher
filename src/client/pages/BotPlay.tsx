@@ -28,6 +28,9 @@ function BotPlayInner({ bot, query }: { bot: Bot; query: URLSearchParams }) {
   const color = round % 2 === 0 ? userColor : opposite(userColor);
   const { session, game } = useMemo(() => {
     const session = new GameSession(tc);
+    // ?moves=e2e4,e7e5: start from an opening line (from the openings page).
+    const line = (query.get("moves") ?? "").split(",").filter((u) => /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(u)).slice(0, 40);
+    if (line.length) session.preload(line);
     const game = new BotGame(session, bot, opposite(color), myRating(tc), coach);
     return { session, game };
   }, [round]);

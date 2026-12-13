@@ -81,7 +81,7 @@ screenshots with a written critique, a deploy, and a read-only review by
 | 3 Coach and analysis | Done, deployed. Reviewed with milestone 2. |
 | 4 Accounts | Done, deployed. Reviewed by agy (18 findings, all real); fixed (see below). |
 | 5 Online | Done: queue, challenge links, server rooms with server clocks, reconnects, rated games, chat filter, block, report, fair-play signals. Reviewed by agy (18 findings, all real); fixed. Tested by `scripts/online-smoke.mjs` (46 checks), `online-timing.mjs` (flag, first-move abort, abandonment) and `online-ui.mjs` (two browsers). |
-| 6 More | In progress. Done: puzzles (~10,000 from the Lichess puzzle database, CC0; server-checked Glicko-2 puzzle rating), leaderboards, friends, clubs, arena tournaments (hourly site arenas plus user and club arenas). Tested by `tests/puzzle.test.ts`, `scripts/puzzles-ui.mjs`, `community-smoke.mjs` (36 checks, including a full arena game) and `community-ui.mjs`. Still to do: lessons, openings. |
+| 6 More | Done, deployed. Puzzles (~10,000 from the Lichess puzzle database, CC0; the server picks them and checks solutions for a Glicko-2 puzzle rating), leaderboards, friends, clubs, arena tournaments (hourly site arenas plus user and club arenas), an openings explorer (3,865 named positions from lichess-org/chess-openings, CC0, with practice against a bot from any line), six original interactive lessons, settings. Puzzles and community reviewed by agy (23 findings, all checked; fixed). Tested by `tests/puzzle.test.ts`, `tests/lessons.test.ts` (every accepted way through every lesson), `scripts/puzzles-ui.mjs`, `community-smoke.mjs` (36 checks, including a full arena game), `community-ui.mjs` and `learn-ui.mjs`. |
 
 ### Fixed after the milestone 6 review (puzzles and community)
 

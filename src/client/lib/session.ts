@@ -33,6 +33,8 @@ export class GameSession {
   private lowTimeWarned: Record<Color, boolean> = { white: false, black: false };
   private timer: number | null = null;
   lastMoveAt = 0;
+  /** Moves played before the game began (an opening line); not timed, not undoable. */
+  preloaded = 0;
 
   constructor(tc: TimeControl | null, fen = START_FEN) {
     this.startFen = fen;
@@ -68,6 +70,24 @@ export class GameSession {
   }
 
   /** Begin the game (plays the start sound and starts ticking). */
+  /** Play an opening line silently before the game starts. Stops at the first illegal move. */
+  preload(ucis: string[]) {
+    if (this.started || this.plies.length) return;
+    for (const u of ucis) {
+      const mover = this.turn;
+      const m = tryUci(this.chess, u);
+      if (!m) break;
+      this.plies.push({ san: m.san, uci: uciOf(m), fen: this.chess.fen(), color: mover, captured: m.captured, flags: m.flags });
+      if (positionEnd(this.chess)) {
+        this.chess.undo();
+        this.plies.pop();
+        break;
+      }
+    }
+    this.preloaded = this.plies.length;
+    this.emit();
+  }
+
   begin() {
     if (this.started) return;
     this.started = true;
@@ -89,7 +109,7 @@ export class GameSession {
     if (this.clock) {
       // Clocks start once both sides have made their first move (as on most
       // online servers), so nobody loses time while the game is loading.
-      const n = this.plies.length;
+      const n = this.plies.length - this.preloaded;
       if (n === 1) this.clock = start(this.clock, this.turn, now);
       else if (n >= 2) {
         spent = Math.max(0, before - remaining(this.clock, mover, now));
@@ -138,12 +158,12 @@ export class GameSession {
     if (this.end) return;
     const now = performance.now();
     if (this.clock) this.clock = stop(this.clock, now);
-    for (let i = 0; i < n && this.plies.length; i++) {
+    for (let i = 0; i < n && this.plies.length > this.preloaded; i++) {
       this.chess.undo();
       this.plies.pop();
     }
     // Clocks run again only once both sides have moved, for the side to move.
-    if (this.clock && this.plies.length >= 2) this.clock = start(this.clock, this.turn, now);
+    if (this.clock && this.plies.length - this.preloaded >= 2) this.clock = start(this.clock, this.turn, now);
     this.ensureTicking();
     this.emit();
   }
