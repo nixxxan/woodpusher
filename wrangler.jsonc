@@ -8,7 +8,7 @@
     "directory": "dist/client",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"]
+    "run_worker_first": ["/api/*", "/assets/*", "/puzzles/*"]
   },
   "d1_databases": [
     { "binding": "DB", "database_name": "woodpusher", "database_id": "fef20b92-c44e-4a55-8139-ac969c3da64c", "migrations_dir": "migrations" }
@@ -16,9 +16,15 @@
   "durable_objects": {
     "bindings": [
       { "name": "GAME_ROOM", "class_name": "GameRoom" },
-      { "name": "LOBBY", "class_name": "Lobby" }
+      { "name": "LOBBY", "class_name": "Lobby" },
+      { "name": "ARENA", "class_name": "ArenaRoom" }
     ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GameRoom", "Lobby"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["GameRoom", "Lobby"] },
+    { "tag": "v2", "new_sqlite_classes": ["ArenaRoom"] }
+  ],
+  // Hourly site arenas.
+  "triggers": { "crons": ["0 * * * *"] },
   "observability": { "enabled": true }
 }

@@ -12,6 +12,12 @@ if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(BASE)) throw new Error("l
 const ORIGIN = BASE;
 const PASSWORD = "smoke-test-board-42";
 
+// Reset the local hourly challenge limit, which repeated runs use up.
+{
+  const { execSync } = await import("node:child_process");
+  execSync(`npx wrangler d1 execute woodpusher --local --command "DELETE FROM throttle WHERE key LIKE 'challenge:%'"`, { stdio: "ignore" });
+}
+
 let failures = 0;
 function check(cond, what) {
   console.log(`${cond ? "ok  " : "FAIL"} ${what}`);

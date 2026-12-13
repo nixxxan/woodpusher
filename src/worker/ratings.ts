@@ -34,6 +34,7 @@ export interface FinishedGame {
   moves: string[];
   clocks: (number | null)[];
   createdAt: number;
+  tournamentId?: string | null;
 }
 
 /**
@@ -121,14 +122,14 @@ async function recordOnce(env: Env, g: FinishedGame): Promise<{ white: RatingCha
   stmts.unshift(
     env.DB.prepare(
       `INSERT INTO games (id, kind, rated, speed, tc, white_id, black_id, white_name, black_name, white_rating, black_rating,
-        white_diff, black_diff, result, reason, start_fen, moves, clocks, created_at, ended_at)
-       VALUES (?, 'online', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        white_diff, black_diff, result, reason, start_fen, moves, clocks, created_at, ended_at, tournament_id)
+       VALUES (?, 'online', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(
       g.id, rated ? 1 : 0, g.speed, g.tc,
       g.white.id, g.black.id, g.white.name, g.black.name, whiteBefore, blackBefore,
       change ? change.white.after - change.white.before : null,
       change ? change.black.after - change.black.before : null,
-      g.end.result, g.end.reason, g.startFen, g.moves.join(" "), JSON.stringify(g.clocks), g.createdAt, now,
+      g.end.result, g.end.reason, g.startFen, g.moves.join(" "), JSON.stringify(g.clocks), g.createdAt, now, g.tournamentId ?? null,
     ),
   );
   await env.DB.batch(stmts);

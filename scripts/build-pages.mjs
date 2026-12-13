@@ -27,10 +27,16 @@ export default {
       const hasBody = req.method !== "GET" && req.method !== "HEAD";
       return fetch(new Request(target, { method: req.method, headers, body: hasBody ? req.body : undefined, redirect: "manual" }));
     }
-    return env.ASSETS.fetch(req);
+    const res = await env.ASSETS.fetch(req);
+    // A missing build file or puzzle band must not fall back to the app's
+    // HTML page: with immutable caching that HTML would stick for a year.
+    if ((url.pathname.startsWith("/assets/") || url.pathname.startsWith("/puzzles/")) && (res.headers.get("content-type") || "").startsWith("text/html")) {
+      return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store", "Content-Type": "text/plain" } });
+    }
+    return res;
   },
 };
 `,
 );
-fs.writeFileSync("dist/pages/_routes.json", JSON.stringify({ version: 1, include: ["/api/*"], exclude: [] }));
+fs.writeFileSync("dist/pages/_routes.json", JSON.stringify({ version: 1, include: ["/api/*", "/assets/*", "/puzzles/*"], exclude: [] }));
 console.log("dist/pages ready, API ->", API_ORIGIN);

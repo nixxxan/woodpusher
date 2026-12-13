@@ -48,6 +48,8 @@ export interface GameSnapshot {
   firstMoveBy: number | null;
   chat: ChatMsg[];
   ratingChange: { white: RatingChange; black: RatingChange } | null;
+  /** set for games paired by an arena tournament */
+  tournamentId: string | null;
 }
 
 /** Browser -> game room */

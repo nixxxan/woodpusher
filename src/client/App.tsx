@@ -15,6 +15,7 @@ import { Settings } from "./pages/Settings";
 import { OnlineSeek, FriendChallenge, ChallengePage } from "./pages/Online";
 import { OnlineGame } from "./pages/OnlineGame";
 import { Puzzles } from "./pages/Puzzles";
+import { CommunityHub, Leaderboard, Friends, Clubs, ClubPage, Tournaments, TournamentPage } from "./pages/Community";
 import "./lib/a11y";
 import { useMe } from "./lib/me";
 import { loadMe } from "./lib/api";
@@ -42,6 +43,13 @@ export const routes: Route[] = [
   { path: "/challenge/:id", view: (p) => <ChallengePage id={p.id} />, title: "Challenge" },
   { path: "/game/:id", view: (p) => <OnlineGame id={p.id} />, title: "Online game", wide: true },
   { path: "/puzzles", view: (_p, q) => <Puzzles query={q} />, title: "Puzzles", wide: true },
+  { path: "/community", view: () => <CommunityHub />, title: "Community" },
+  { path: "/leaderboard", view: (_p, q) => <Leaderboard query={q} />, title: "Leaderboard" },
+  { path: "/friends", view: () => <Friends />, title: "Friends" },
+  { path: "/clubs", view: (_p, q) => <Clubs query={q} />, title: "Clubs" },
+  { path: "/clubs/:slug", view: (p) => <ClubPage slug={p.slug} />, title: "Club" },
+  { path: "/tournaments", view: (_p, q) => <Tournaments query={q} />, title: "Tournaments" },
+  { path: "/tournaments/:id", view: (p) => <TournamentPage id={p.id} />, title: "Tournament" },
 ];
 
 export function App() {

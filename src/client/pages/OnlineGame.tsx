@@ -111,6 +111,12 @@ export function OnlineGame({ id }: { id: string }) {
         </>
       }
       endActions={
+        g.tournamentId ? (
+          <>
+            <a class="btn" href={`/tournaments/${g.tournamentId}`}>Back to the tournament</a>
+            {g.end?.reason !== "aborted" && <a class="btn-quiet" href={`/analysis?game=${g.id}`}>Review</a>}
+          </>
+        ) : (
         <>
           {!spectator && !g.rematchId && g.rematchOffer !== you && (
             <button class="btn" onClick={() => session.rematch()}>{g.rematchOffer ? "Accept rematch" : "Rematch"}</button>
@@ -120,6 +126,7 @@ export function OnlineGame({ id }: { id: string }) {
           {g.end?.reason !== "aborted" && <a class="btn-quiet" href={`/analysis?game=${g.id}`}>Review</a>}
           <a class="btn-quiet" href={`/play/online?tc=${g.tc ? `${g.tc.initial}%2B${g.tc.increment}` : ""}&go=1${g.rated ? "" : "&casual=1"}`}>New opponent</a>
         </>
+        )
       }
     />
   );

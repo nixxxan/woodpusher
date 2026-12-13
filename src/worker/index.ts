@@ -11,10 +11,12 @@ import { PUZZLE_RD, type PuzzleRow } from "../shared/puzzle";
 import { parseTcKey, ONLINE_TCS } from "../shared/protocol";
 import { playerRef, reviewFlag, current } from "./ratings";
 import type { InitBody } from "./gameroom";
+import { registerCommunity, scheduleSiteArena, friendStatus, pairKey } from "./community";
 
 export type { Env } from "./env";
 export { GameRoom } from "./gameroom";
 export { Lobby } from "./lobby";
+export { ArenaRoom } from "./arena";
 
 type Handler = (req: Request, env: Env, params: Record<string, string>, url: URL) => Promise<Response>;
 const routes: { method: string; pattern: RegExp; keys: string[]; handler: Handler }[] = [];
@@ -23,6 +25,8 @@ function route(method: string, path: string, handler: Handler) {
   const pattern = new RegExp("^" + path.replace(/:(\w+)/g, (_, k) => (keys.push(k), "([^/]+)")) + "$");
   routes.push({ method, pattern, keys, handler });
 }
+
+registerCommunity(route);
 
 const SPEEDS = ["bullet", "blitz", "rapid", "classical", "correspondence", "puzzle"] as const;
 
@@ -117,6 +121,7 @@ route("GET", "/api/users/:name", async (req, env, p) => {
   const blocked = viewer
     ? !!(await env.DB.prepare("SELECT 1 FROM blocks WHERE blocker_id = ? AND blocked_id = ?").bind(viewer.id, user.id).first())
     : false;
+  const friend = viewer && viewer.id !== user.id ? await friendStatus(env, viewer.id, user.id) : null;
   const games = await gamesOf(env, user.id, Date.now() + 1, 20);
   const counts = await env.DB.prepare(
     "SELECT COUNT(*) AS n, SUM(rated) AS rated FROM games WHERE white_id = ?1 OR black_id = ?1",
@@ -129,6 +134,7 @@ route("GET", "/api/users/:name", async (req, env, p) => {
     games,
     counts: { games: counts?.n ?? 0, rated: counts?.rated ?? 0 },
     blocked,
+    friend,
   });
 });
 
@@ -328,7 +334,12 @@ route("POST", "/api/users/:name/block", async (req, env, p) => {
   const u = await requireUser(env, req);
   const id = await userIdByName(env, p.name);
   if (id === u.id) fail(400, "You can't block yourself.");
-  await env.DB.prepare("INSERT OR IGNORE INTO blocks (blocker_id, blocked_id, created_at) VALUES (?, ?, ?)").bind(u.id, id, Date.now()).run();
+  const [a, b] = pairKey(u.id, id);
+  await env.DB.batch([
+    env.DB.prepare("INSERT OR IGNORE INTO blocks (blocker_id, blocked_id, created_at) VALUES (?, ?, ?)").bind(u.id, id, Date.now()),
+    // Blocking ends a friendship or request.
+    env.DB.prepare("DELETE FROM friendships WHERE user_a = ? AND user_b = ?").bind(a, b),
+  ]);
   return json({ blocked: true });
 });
 
@@ -530,7 +541,15 @@ function checkEnding(end: ReturnType<typeof positionEnd>, result: string, reason
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
-    if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(req);
+    if (!url.pathname.startsWith("/api/")) {
+      const res = await env.ASSETS.fetch(req);
+      // A missing build file or puzzle band must not fall back to the app's
+      // HTML page: with immutable caching that HTML would stick for a year.
+      if ((url.pathname.startsWith("/assets/") || url.pathname.startsWith("/puzzles/")) && (res.headers.get("content-type") ?? "").startsWith("text/html")) {
+        return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store", "Content-Type": "text/plain" } });
+      }
+      return res;
+    }
     if (url.pathname === "/api/health") return json({ ok: true });
     try {
       if (!sameOrigin(req)) fail(403, "Cross-site request refused.");
@@ -548,5 +567,8 @@ export default {
       console.error(e);
       return json({ error: "Something went wrong on our side." }, { status: 500 });
     }
+  },
+  async scheduled(_ctrl, env, ctx) {
+    ctx.waitUntil(scheduleSiteArena(env).then(() => undefined));
   },
 } satisfies ExportedHandler<Env>;

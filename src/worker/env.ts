@@ -3,6 +3,7 @@ export interface Env {
   DB: D1Database;
   GAME_ROOM: DurableObjectNamespace<import("./gameroom").GameRoom>;
   LOBBY: DurableObjectNamespace<import("./lobby").Lobby>;
+  ARENA: DurableObjectNamespace<import("./arena").ArenaRoom>;
   /** Shared with the Pages proxy so it can pass the real client IP. */
   PROXY_SECRET?: string;
   /** Local timing tests only ("1"): 3 s first-move limit, 4 s abandon limit, clocks 1/10th. Never set in production. */

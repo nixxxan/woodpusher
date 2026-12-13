@@ -18,10 +18,11 @@ interface GameRow {
   endedAt: number;
 }
 interface ProfileData {
-  user: { username: string; createdAt: number; seenAt: number; bio: string; country: string; flagged: boolean };
+  user: { username: string; createdAt: number; seenAt: number; bio: string; country: string };
   ratings: RatingOut[];
   games: GameRow[];
   counts: { games: number; rated: number };
+  friend: "none" | "friends" | "incoming" | "outgoing" | null;
 }
 
 const SPEED_LABEL: Record<string, string> = { bullet: "Bullet", blitz: "Blitz", rapid: "Rapid", classical: "Classical", correspondence: "Untimed", puzzle: "Puzzles" };
@@ -92,6 +93,7 @@ export function Profile({ name }: { name: string }) {
           {data.user.bio && <p class="profile-bio">{data.user.bio}</p>}
         </div>
         {mine && <a class="btn-quiet" href="/settings#account">Edit profile</a>}
+        {!mine && me && data.friend && <FriendButton name={data.user.username} status={data.friend} onChange={(friend) => setData({ ...data, friend })} />}
       </header>
 
       <section>
@@ -163,6 +165,35 @@ function kindLabel(g: GameRow): string {
   if (g.kind === "coach") return `Coach game, ${tc}`;
   if (g.kind === "bot") return `Bot game, ${tc}`;
   return `Same device, ${tc}`;
+}
+
+const FRIEND_LABEL = { none: "Add friend", outgoing: "Request sent · cancel", incoming: "Accept friend request", friends: "Friends · remove" } as const;
+
+function FriendButton({ name, status, onChange }: { name: string; status: keyof typeof FRIEND_LABEL; onChange: (s: keyof typeof FRIEND_LABEL) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const click = async () => {
+    if (status === "friends" && !confirm(`Remove ${name} from your friends?`)) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const add = status === "none" || status === "incoming";
+      const r = await api<{ status: keyof typeof FRIEND_LABEL }>(`/api/users/${encodeURIComponent(name)}/friend`, { method: add ? "POST" : "DELETE", body: add ? {} : undefined });
+      onChange(r.status);
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : "That didn't work.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div class="friend-btn">
+      <button class={status === "none" || status === "incoming" ? "btn" : "btn-quiet"} disabled={busy} onClick={click}>
+        {FRIEND_LABEL[status]}
+      </button>
+      {err && <p class="form-error" role="alert">{err}</p>}
+    </div>
+  );
 }
 
 export function ago(ms: number): string {

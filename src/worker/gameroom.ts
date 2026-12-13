@@ -50,6 +50,8 @@ interface Room {
   hiddenThisTurn: { white: boolean; black: boolean };
   ratingChange: { white: RatingChange; black: RatingChange } | null;
   saved: boolean;
+  tournamentId: string | null;
+  arenaTold: boolean;
 }
 
 interface Attachment {
@@ -71,6 +73,7 @@ export interface InitBody {
   tc: TimeControl | null;
   rated: boolean;
   startFen?: string;
+  tournamentId?: string;
 }
 
 const ABORTED: GameEnd = { result: "*", reason: "aborted", winner: null };
@@ -149,6 +152,8 @@ export class GameRoom extends DurableObject<Env> {
       hiddenThisTurn: { white: false, black: false },
       ratingChange: null,
       saved: false,
+      tournamentId: b.tournamentId ?? null,
+      arenaTold: false,
     };
     await this.save();
     await this.schedule();
@@ -427,7 +432,7 @@ export class GameRoom extends DurableObject<Env> {
 
   private async onRematch(me: Color, att: Attachment) {
     const r = this.room!;
-    if (!r.end || r.rematchId || this.creatingRematch || att.oppBlocked) return;
+    if (!r.end || r.rematchId || r.tournamentId || this.creatingRematch || att.oppBlocked) return;
     if (r.rematchOffer !== opposite(me)) {
       r.rematchOffer = me;
       await this.save();
@@ -525,7 +530,22 @@ export class GameRoom extends DurableObject<Env> {
   /** Save the finished game once; on a database error, try again later. */
   private async persist() {
     const r = this.room!;
-    if (!r.end || r.saved || r.end.reason === "aborted") return;
+    if (!r.end) return;
+    if (r.tournamentId && !r.arenaTold) {
+      try {
+        const res = await this.env.ARENA.get(this.env.ARENA.idFromName(r.tournamentId)).fetch("https://arena/result", {
+          method: "POST",
+          body: JSON.stringify({ gameId: r.id, result: r.end.result }),
+        });
+        if (!res.ok) throw new Error(`arena ${res.status}`);
+        r.arenaTold = true;
+        await this.save();
+      } catch (e) {
+        console.error("telling the arena failed, will retry", r.id, e);
+        await this.ctx.storage.setAlarm(Date.now() + SAVE_RETRY_MS);
+      }
+    }
+    if (r.saved || r.end.reason === "aborted") return;
     try {
       r.ratingChange = await recordOnlineGame(this.env, {
         id: r.id,
@@ -539,6 +559,7 @@ export class GameRoom extends DurableObject<Env> {
         moves: r.moves,
         clocks: r.clocks,
         createdAt: r.createdAt,
+        tournamentId: r.tournamentId,
       });
       r.saved = true;
       await this.save();
@@ -588,6 +609,7 @@ export class GameRoom extends DurableObject<Env> {
       // Player chat is private to the two players.
       chat: role === "spec" ? [] : r.chat,
       ratingChange: r.ratingChange,
+      tournamentId: r.tournamentId ?? null,
     };
   }
 
