@@ -8,7 +8,7 @@ import { localGames, type LocalGame } from "../lib/history";
 import { stockfish } from "../engine/engines";
 import { runReview, fensOf, type PositionInfo, type Review } from "../lib/reviewrun";
 import { LABEL_GLYPH, LABEL_TEXT, reviewSummary, numberedLine, sanLine, type Label } from "../../shared/review";
-import { START_FEN, parseUci } from "../../shared/game";
+import { START_FEN, parseUci, tryUci } from "../../shared/game";
 import { navigate } from "../lib/router";
 import { api, ApiError } from "../lib/api";
 import { useMe } from "../lib/me";
@@ -94,13 +94,29 @@ function fromServer(g: ServerGame, me: string | null): Source {
   };
 }
 
+/** ?fen=…&moves=e2e4,e7e5&side=black&title=… opens any position (puzzles, lessons). */
+function fromFen(q: URLSearchParams): Source | null {
+  const fen = q.get("fen");
+  if (!fen) return null;
+  try {
+    const c = new Chess(fen);
+    const ucis = (q.get("moves") ?? "").split(",").filter((u) => /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(u));
+    for (const u of ucis) if (!tryUci(c, u)) return null;
+    const side = q.get("side") === "black" ? "black" : "white";
+    return { id: "fen-" + fen + ucis.join(""), title: q.get("title")?.slice(0, 80) || "Position", startFen: fen, ucis, you: side, youKnown: q.has("side"), white: "White", black: "Black", result: "*" };
+  } catch {
+    return null;
+  }
+}
+
 export function Analysis({ query }: { query: URLSearchParams }) {
   const local = query.get("local");
   const gameId = query.get("game");
+  const fenKey = query.get("fen") ? query.toString() : null;
   const me = useMe();
   const [pasted, setPasted] = useState<Source | null>(null);
   // A link to another game replaces a pasted one.
-  useEffect(() => setPasted(null), [local, gameId]);
+  useEffect(() => setPasted(null), [local, gameId, fenKey]);
   const [server, setServer] = useState<{ id: string; src: Source | null; error?: string } | null>(null);
   useEffect(() => {
     if (!gameId) return;
@@ -110,12 +126,13 @@ export function Analysis({ query }: { query: URLSearchParams }) {
   }, [gameId, me?.username]);
   const source = useMemo<Source | null>(() => {
     if (pasted) return pasted;
+    if (fenKey) return fromFen(query);
     if (gameId) return server?.id === gameId ? server.src : null;
     const games = localGames();
     if (local === "last") return games[0] ? fromLocal(games[0]) : null;
     const g = local ? games.find((x) => x.id === local) : null;
     return g ? fromLocal(g) : null;
-  }, [local, pasted, gameId, server]);
+  }, [local, pasted, gameId, server, fenKey]);
 
   if (gameId && !pasted && !server) return <p class="muted">Loading game…</p>;
   if (gameId && !pasted && server?.error) return <div class="empty-state"><h1>{server.error}</h1><p><a href="/analysis">Analyse another game</a></p></div>;

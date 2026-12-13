@@ -14,6 +14,7 @@ import { Profile } from "./pages/Profile";
 import { Settings } from "./pages/Settings";
 import { OnlineSeek, FriendChallenge, ChallengePage } from "./pages/Online";
 import { OnlineGame } from "./pages/OnlineGame";
+import { Puzzles } from "./pages/Puzzles";
 import "./lib/a11y";
 import { useMe } from "./lib/me";
 import { loadMe } from "./lib/api";
@@ -40,6 +41,7 @@ export const routes: Route[] = [
   { path: "/play/friend", view: (_p, q) => <FriendChallenge query={q} />, title: "Challenge a friend" },
   { path: "/challenge/:id", view: (p) => <ChallengePage id={p.id} />, title: "Challenge" },
   { path: "/game/:id", view: (p) => <OnlineGame id={p.id} />, title: "Online game", wide: true },
+  { path: "/puzzles", view: (_p, q) => <Puzzles query={q} />, title: "Puzzles", wide: true },
 ];
 
 export function App() {

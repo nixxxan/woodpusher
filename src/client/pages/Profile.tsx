@@ -24,7 +24,7 @@ interface ProfileData {
   counts: { games: number; rated: number };
 }
 
-const SPEED_LABEL: Record<string, string> = { bullet: "Bullet", blitz: "Blitz", rapid: "Rapid", classical: "Classical", correspondence: "Untimed" };
+const SPEED_LABEL: Record<string, string> = { bullet: "Bullet", blitz: "Blitz", rapid: "Rapid", classical: "Classical", correspondence: "Untimed", puzzle: "Puzzles" };
 
 export function Profile({ name }: { name: string }) {
   const me = useMe();
@@ -101,7 +101,11 @@ export function Profile({ name }: { name: string }) {
             <div class={"rating-cell" + (r.games ? "" : " unplayed")}>
               <span class="rating-speed">{SPEED_LABEL[r.speed]}</span>
               <strong>{r.rating}{r.provisional ? "?" : ""}</strong>
-              <span class="muted">{r.games ? `${r.games} game${r.games === 1 ? "" : "s"}` : "Not played"}</span>
+              <span class="muted">
+                {r.speed === "puzzle"
+                  ? r.games ? `${r.wins} of ${r.games} solved` : "None tried"
+                  : r.games ? `${r.games} game${r.games === 1 ? "" : "s"}` : "Not played"}
+              </span>
             </div>
           ))}
         </div>

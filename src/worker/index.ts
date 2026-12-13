@@ -5,7 +5,8 @@ import { ALLOWED_ORIGINS, DEV_ORIGINS, type Env } from "./env";
 import { checkUsername, checkPassword } from "../shared/filter";
 import { positionEnd, tryUci, START_FEN } from "../shared/game";
 import { speedOf } from "../shared/clock";
-import { DEFAULT_GLICKO, isProvisional } from "../shared/glicko2";
+import { DEFAULT_GLICKO, isProvisional, rate } from "../shared/glicko2";
+import { PUZZLE_RD, type PuzzleRow } from "../shared/puzzle";
 
 import { parseTcKey, ONLINE_TCS } from "../shared/protocol";
 import { playerRef, reviewFlag, current } from "./ratings";
@@ -23,7 +24,7 @@ function route(method: string, path: string, handler: Handler) {
   routes.push({ method, pattern, keys, handler });
 }
 
-const SPEEDS = ["bullet", "blitz", "rapid", "classical", "correspondence"] as const;
+const SPEEDS = ["bullet", "blitz", "rapid", "classical", "correspondence", "puzzle"] as const;
 
 // ---------- accounts ----------
 
@@ -359,6 +360,72 @@ route("POST", "/api/reports", async (req, env) => {
     .run();
   await reviewFlag(env, id);
   return json({ ok: true }, { status: 201 });
+});
+
+// ---------- puzzles ----------
+
+/** A puzzle's real rating, read from the static files (never from the client). */
+async function puzzleRating(env: Env, req: Request, id: string, band: number): Promise<number | null> {
+  if (!Number.isInteger(band) || band < 0 || band > 3500 || band % 100) return null;
+  const url = new URL(`/puzzles/b${band}.json`, req.url);
+  const res = await env.ASSETS.fetch(new Request(url));
+  if (!res.ok) return null;
+  const rows = (await res.json()) as PuzzleRow[];
+  return rows.find((r) => r[0] === id)?.[3] ?? null;
+}
+
+route("POST", "/api/puzzles/:id/result", async (req, env, p) => {
+  const u = await requireUser(env, req);
+  await throttle(env, `puzzle:${u.id}`, 120, 3600_000);
+  const id = decodeParam(p.id);
+  if (!/^[A-Za-z0-9]{5,8}$/.test(id)) fail(400, "Unknown puzzle.");
+  const b = await body(req);
+  const win = b.win === true;
+  const prating = await puzzleRating(env, req, id, Number(b.band));
+  if (prating === null) fail(404, "Unknown puzzle.");
+  const now = Date.now();
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const raw = await env.DB.prepare("SELECT rating, rd, vol, updated_at FROM ratings WHERE user_id = ? AND speed = 'puzzle'")
+      .bind(u.id)
+      .first<{ rating: number; rd: number; vol: number; updated_at: number }>();
+    const before = raw ? current(raw, now) : { ...DEFAULT_GLICKO };
+    const after = rate(before, [{ opponent: { rating: prating, rd: PUZZLE_RD, vol: 0.06 }, score: win ? 1 : 0 }]);
+    try {
+      await env.DB.batch([
+        // Fails (and rolls back) if the rating changed since we read it.
+        env.DB.prepare(
+          `SELECT json(CASE WHEN COALESCE((SELECT updated_at FROM ratings WHERE user_id = ?1 AND speed = 'puzzle'), -1) = ?2 THEN '1' ELSE 'stale rating' END)`,
+        ).bind(u.id, raw?.updated_at ?? -1),
+        // Fails (and rolls back) on a second attempt at the same puzzle.
+        env.DB.prepare("INSERT INTO puzzle_attempts (user_id, puzzle_id, win, rating_before, rating_after, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(
+          u.id, id, win ? 1 : 0, Math.round(before.rating), Math.round(after.rating), now,
+        ),
+        env.DB.prepare(
+          `INSERT INTO ratings (user_id, speed, rating, rd, vol, games, wins, losses, draws, best, updated_at)
+           VALUES (?1, 'puzzle', ?2, ?3, ?4, 1, ?5, ?6, 0, ?2, ?7)
+           ON CONFLICT (user_id, speed) DO UPDATE SET rating = ?2, rd = ?3, vol = ?4, games = games + 1,
+             wins = wins + ?5, losses = losses + ?6, best = MAX(COALESCE(best, ?2), ?2), updated_at = ?7`,
+        ).bind(u.id, after.rating, after.rd, after.vol, win ? 1 : 0, win ? 0 : 1, now),
+      ]);
+      return json({ rated: true, before: Math.round(before.rating), after: Math.round(after.rating), puzzleRating: prating });
+    } catch (e) {
+      const msg = String((e as Error)?.message ?? e);
+      if (/UNIQUE|PRIMARY KEY|constraint/i.test(msg)) {
+        // Already tried: no rating change the second time.
+        return json({ rated: false, before: Math.round(before.rating), after: Math.round(before.rating), puzzleRating: prating });
+      }
+      if (!/malformed JSON/i.test(msg)) throw e;
+    }
+  }
+  fail(503, "Busy, try again.");
+});
+
+route("GET", "/api/puzzles/history", async (req, env) => {
+  const u = await requireUser(env, req);
+  const rows = await env.DB.prepare("SELECT puzzle_id, win, rating_after, created_at FROM puzzle_attempts WHERE user_id = ? ORDER BY created_at DESC LIMIT 200")
+    .bind(u.id)
+    .all<{ puzzle_id: string; win: number; rating_after: number; created_at: number }>();
+  return json({ attempts: rows.results.map((r) => ({ id: r.puzzle_id, win: !!r.win, rating: r.rating_after, at: r.created_at })) });
 });
 
 // ---------- helpers ----------

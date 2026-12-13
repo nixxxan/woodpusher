@@ -81,7 +81,7 @@ screenshots with a written critique, a deploy, and a read-only review by
 | 3 Coach and analysis | Done, deployed. Reviewed with milestone 2. |
 | 4 Accounts | Done, deployed. Reviewed by agy (18 findings, all real); fixed (see below). |
 | 5 Online | Done: queue, challenge links, server rooms with server clocks, reconnects, rated games, chat filter, block, report, fair-play signals. Reviewed by agy (18 findings, all real); fixed. Tested by `scripts/online-smoke.mjs` (46 checks), `online-timing.mjs` (flag, first-move abort, abandonment) and `online-ui.mjs` (two browsers). |
-| 6 More | Not started. |
+| 6 More | In progress. Puzzles done: ~10,000 from the Lichess puzzle database (CC0), 400–2999, themes and difficulty, Glicko-2 puzzle rating checked by the server (one rated try per puzzle), local rating for guests. Tested by `tests/puzzle.test.ts` (every puzzle replays legally) and `scripts/puzzles-ui.mjs`. |
 
 ### Fixed after the milestone 5 review
 - Lag credit is measured by the server (its own probes, smoothed, capped
