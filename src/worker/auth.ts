@@ -37,8 +37,13 @@ export async function createSession(env: Env, userId: string): Promise<string> {
   return token;
 }
 
+function sessionToken(req: Request): string | undefined {
+  const c = cookies(req);
+  return new URL(req.url).protocol === "https:" ? c["__Host-wp_session"] : c[SESSION_COOKIE];
+}
+
 export async function deleteSession(env: Env, req: Request) {
-  const t = cookies(req)[SESSION_COOKIE];
+  const t = sessionToken(req);
   if (t) await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(await sha256(t)).run();
 }
 
@@ -50,7 +55,7 @@ export interface SessionUser {
 
 /** The signed-in user, or null. Also accepts a token directly (WebSocket upgrades). */
 export async function currentUser(env: Env, req: Request, token?: string): Promise<SessionUser | null> {
-  const t = token ?? cookies(req)[SESSION_COOKIE];
+  const t = token ?? sessionToken(req);
   if (!t || t.length > 100) return null;
   const row = await env.DB.prepare(
     "SELECT u.id, u.username, u.flagged, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND u.disabled = 0",
@@ -72,24 +77,56 @@ export async function requireUser(env: Env, req: Request): Promise<SessionUser> 
  * `windowMs`, otherwise throws 429.
  */
 export async function throttle(env: Env, key: string, limit: number, windowMs: number) {
+  const row = await hit(env, key, windowMs);
+  if (row.count > limit) tooMany(row.window_start + windowMs);
+}
+
+/** Count one hit in one atomic statement, so parallel requests can't slip past. */
+async function hit(env: Env, key: string, windowMs: number): Promise<{ count: number; window_start: number }> {
   const now = Date.now();
+  const row = await env.DB.prepare(
+    `INSERT INTO throttle (key, count, window_start) VALUES (?1, 1, ?2)
+     ON CONFLICT (key) DO UPDATE SET
+       count = CASE WHEN ?2 - window_start > ?3 THEN 1 ELSE count + 1 END,
+       window_start = CASE WHEN ?2 - window_start > ?3 THEN ?2 ELSE window_start END
+     RETURNING count, window_start`,
+  )
+    .bind(key, now, windowMs)
+    .first<{ count: number; window_start: number }>();
+  return row ?? { count: 1, window_start: now };
+}
+
+function tooMany(until: number): never {
+  const wait = Math.max(1, Math.ceil((until - Date.now()) / 60000));
+  fail(429, `Too many attempts. Try again in ${wait} minute${wait === 1 ? "" : "s"}.`);
+}
+
+/** Refuse if a failure bucket is already full, without counting this attempt. */
+export async function checkFailures(env: Env, key: string, limit: number, windowMs: number) {
   const row = await env.DB.prepare("SELECT count, window_start FROM throttle WHERE key = ?").bind(key).first<{ count: number; window_start: number }>();
-  if (!row || now - row.window_start > windowMs) {
-    await env.DB.prepare("INSERT OR REPLACE INTO throttle (key, count, window_start) VALUES (?, 1, ?)").bind(key, now).run();
-    return;
-  }
-  if (row.count >= limit) {
-    const wait = Math.ceil((row.window_start + windowMs - now) / 60000);
-    fail(429, `Too many attempts. Try again in ${wait} minute${wait === 1 ? "" : "s"}.`);
-  }
-  await env.DB.prepare("UPDATE throttle SET count = count + 1 WHERE key = ?").bind(key).run();
+  if (row && Date.now() - row.window_start <= windowMs && row.count >= limit) tooMany(row.window_start + windowMs);
+}
+/** Count a failed attempt. */
+export async function countFailure(env: Env, key: string, windowMs: number) {
+  await hit(env, key, windowMs);
+}
+export async function clearFailures(env: Env, key: string) {
+  await env.DB.prepare("DELETE FROM throttle WHERE key = ?").bind(key).run();
+}
+
+function sameBytes(a: string, b: string): boolean {
+  const x = new TextEncoder().encode(a);
+  const y = new TextEncoder().encode(b);
+  let diff = x.length ^ y.length;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) diff |= (x[i] ?? 0) ^ (y[i] ?? 0);
+  return diff === 0;
 }
 
 /** The real client IP: trusted from the Pages proxy only when it proves itself. */
 export function clientIp(req: Request, env: Env): string {
   const proxied = req.headers.get("X-WP-Proxy");
-  if (proxied && env.PROXY_SECRET && proxied === env.PROXY_SECRET) {
-    return req.headers.get("X-WP-Client-IP") ?? "unknown";
+  if (proxied && env.PROXY_SECRET && sameBytes(proxied, env.PROXY_SECRET)) {
+    return req.headers.get("X-WP-Client-IP") || "unknown";
   }
-  return req.headers.get("CF-Connecting-IP") ?? "unknown";
+  return req.headers.get("CF-Connecting-IP") || "unknown";
 }

@@ -12,6 +12,9 @@ import { Analysis } from "./pages/Analysis";
 import { Auth } from "./pages/Auth";
 import { Profile } from "./pages/Profile";
 import { Settings } from "./pages/Settings";
+import { OnlineSeek, FriendChallenge, ChallengePage } from "./pages/Online";
+import { OnlineGame } from "./pages/OnlineGame";
+import "./lib/a11y";
 import { useMe } from "./lib/me";
 import { loadMe } from "./lib/api";
 
@@ -33,6 +36,10 @@ export const routes: Route[] = [
   { path: "/signup", view: (_p, q) => <Auth mode="signup" query={q} />, title: "Create an account" },
   { path: "/@/:name", view: (p) => <Profile name={p.name} />, title: "Player" },
   { path: "/settings", view: () => <Settings />, title: "Settings" },
+  { path: "/play/online", view: (_p, q) => <OnlineSeek query={q} />, title: "Play online" },
+  { path: "/play/friend", view: (_p, q) => <FriendChallenge query={q} />, title: "Challenge a friend" },
+  { path: "/challenge/:id", view: (p) => <ChallengePage id={p.id} />, title: "Challenge" },
+  { path: "/game/:id", view: (p) => <OnlineGame id={p.id} />, title: "Online game", wide: true },
 ];
 
 export function App() {
@@ -67,6 +74,9 @@ const NAV = [
   { href: "/community", label: "Community", icon: "people", match: (p: string) => /^\/(community|clubs|tournaments|leaderboard|friends)/.test(p) },
 ];
 
+/** Sections appear in the navigation once their pages exist. */
+const LIVE_NAV = () => NAV.filter((n) => routes.some((r) => match(r.path, n.href)));
+
 function Header({ path }: { path: string }) {
   return (
     <header class="topbar">
@@ -75,8 +85,8 @@ function Header({ path }: { path: string }) {
         <span>Woodpusher</span>
       </a>
       <nav class="topnav" aria-label="Main">
-        {NAV.map((n) => (
-          <a href={n.href} class={n.match(path) ? "active" : ""}>{n.label}</a>
+        {LIVE_NAV().map((n) => (
+          <a href={n.href} class={n.match(path) ? "active" : ""} aria-current={n.match(path) ? "page" : undefined}>{n.label}</a>
         ))}
       </nav>
       <div class="topbar-right">
@@ -97,8 +107,8 @@ function TabBar({ path }: { path: string }) {
   const me = useMe();
   return (
     <nav class="tabbar" aria-label="Main">
-      {NAV.map((n) => (
-        <a href={n.href} class={n.match(path) ? "active" : ""}>
+      {LIVE_NAV().map((n) => (
+        <a href={n.href} class={n.match(path) ? "active" : ""} aria-current={n.match(path) ? "page" : undefined}>
           <Icon name={n.icon} size={22} />
           <span>{n.label}</span>
         </a>

@@ -72,7 +72,7 @@ export function saveLocalGame(
   try {
     localStorage.setItem(KEY, JSON.stringify(all));
   } catch {}
-  if (getMe() && g.kind !== "online") void uploadGame(g, s.tc ? `${s.tc.initial}+${s.tc.increment}` : "-");
+  if (getMe() && g.kind !== "online") void uploadGame(g, s.tc && s.tc.initial > 0 ? `${s.tc.initial}+${s.tc.increment}` : "-");
   return g;
 }
 

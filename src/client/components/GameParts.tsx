@@ -134,6 +134,9 @@ export function Icon({ name, size = 18 }: { name: string; size?: number }) {
     book: "M3 4c3-1 5-1 7 1 2-2 4-2 7-1v12c-3-1-5-1-7 1-2-2-4-2-7-1zM10 5v12",
     copy: "M7 7h10v10H7zM3 13V3h10",
     coach: "M3 4h14v9h-6l-4 3v-3H3zM6.5 7.5h7M6.5 10h4",
+    dots: "M4.5 10h.01M10 10h.01M15.5 10h.01",
+    globe: "M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM3 10h14M10 3c2 2 3 4.5 3 7s-1 5-3 7c-2-2-3-4.5-3-7s1-5 3-7z",
+    link: "M8.5 11.5l3-3M7 9l-2 2a2.8 2.8 0 0 0 4 4l2-2M13 11l2-2a2.8 2.8 0 0 0-4-4L9 7",
   };
   return (
     <svg class="icon" width={size} height={size} viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

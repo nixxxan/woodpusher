@@ -40,8 +40,12 @@ import { useEffect, useState } from "preact/hooks";
 /** Re-render when the signed-in user changes. */
 export function useMe(): Me | null {
   const [, set] = useState(0);
+  const rendered = me;
+  const renderedKnown = known;
   useEffect(() => {
     const off = subscribeMe(() => set((n) => n + 1));
+    // It may have changed between render and subscribing.
+    if (me !== rendered || known !== renderedKnown) set((n) => n + 1);
     return () => void off();
   }, []);
   return me;

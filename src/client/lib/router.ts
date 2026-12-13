@@ -5,11 +5,23 @@ type Listener = () => void;
 const listeners = new Set<Listener>();
 
 export function navigate(to: string, replace = false) {
-  if (to === location.pathname + location.search) return;
+  if (to === location.pathname + location.search + location.hash) return;
   if (replace) history.replaceState(null, "", to);
   else history.pushState(null, "", to);
-  window.scrollTo(0, 0);
   listeners.forEach((l) => l());
+  const hash = location.hash.slice(1);
+  if (hash) {
+    // Wait a frame for the new page to render, then scroll to the anchor.
+    requestAnimationFrame(() => document.getElementById(decodeURIComponentSafe(hash) ?? "")?.scrollIntoView());
+  } else window.scrollTo(0, 0);
+}
+
+function decodeURIComponentSafe(s: string): string | null {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return null;
+  }
 }
 
 if (typeof window !== "undefined") {
@@ -25,13 +37,9 @@ if (typeof window !== "undefined") {
   });
 }
 
-/** The path with escapes like %40 undone, so "/@/name" matches either way. */
+/** The raw path, except that an escaped "@" segment (%40) counts as "@". */
 function currentPath(): string {
-  try {
-    return location.pathname.split("/").map((seg) => decodeURIComponent(seg)).join("/");
-  } catch {
-    return location.pathname;
-  }
+  return location.pathname.replace(/^\/%40(?=\/|$)/i, "/@");
 }
 
 export function useLocation(): { path: string; query: URLSearchParams } {
@@ -51,7 +59,11 @@ export function match(pattern: string, path: string): Record<string, string> | n
   if (pp.length !== ap.length) return null;
   const out: Record<string, string> = {};
   for (let i = 0; i < pp.length; i++) {
-    if (pp[i].startsWith(":")) out[pp[i].slice(1)] = decodeURIComponent(ap[i]);
+    if (pp[i].startsWith(":")) {
+      const v = decodeURIComponentSafe(ap[i]);
+      if (v === null) return null;
+      out[pp[i].slice(1)] = v;
+    }
     else if (pp[i] !== ap[i]) return null;
   }
   return out;

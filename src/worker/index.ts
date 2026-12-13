@@ -1,13 +1,19 @@
 import { Chess } from "chess.js";
-import { HttpError, json, fail, body, str, setCookie, randomId } from "./http";
-import { hashPassword, verifyPassword, createSession, deleteSession, currentUser, requireUser, throttle, clientIp, SESSION_COOKIE, SESSION_DAYS } from "./auth";
-import { ALLOWED_HOSTS, type Env } from "./env";
+import { HttpError, json, fail, body, str, setCookie, randomId, decodeParam, sessionCookieName } from "./http";
+import { hashPassword, verifyPassword, createSession, deleteSession, currentUser, requireUser, throttle, checkFailures, countFailure, clearFailures, clientIp, SESSION_DAYS } from "./auth";
+import { ALLOWED_ORIGINS, DEV_ORIGINS, type Env } from "./env";
 import { checkUsername, checkPassword } from "../shared/filter";
 import { positionEnd, tryUci, START_FEN } from "../shared/game";
 import { speedOf } from "../shared/clock";
 import { DEFAULT_GLICKO, isProvisional } from "../shared/glicko2";
 
+import { parseTcKey, ONLINE_TCS } from "../shared/protocol";
+import { playerRef, reviewFlag, current } from "./ratings";
+import type { InitBody } from "./gameroom";
+
 export type { Env } from "./env";
+export { GameRoom } from "./gameroom";
+export { Lobby } from "./lobby";
 
 type Handler = (req: Request, env: Env, params: Record<string, string>, url: URL) => Promise<Response>;
 const routes: { method: string; pattern: RegExp; keys: string[]; handler: Handler }[] = [];
@@ -51,9 +57,14 @@ route("POST", "/api/auth/login", async (req, env) => {
   const b = await body<{ username?: unknown; password?: unknown }>(req);
   const username = str(b.username, "Username", 40).trim();
   const password = str(b.password, "Password", 300);
-  // Throttle by IP and by account, so one can't be used to lock out the other entirely.
-  await throttle(env, "login-ip:" + clientIp(req, env), 30, 15 * 60 * 1000);
-  await throttle(env, "login-user:" + username.toLowerCase(), 10, 15 * 60 * 1000);
+  // Every attempt counts against the IP. Wrong passwords also count against
+  // this IP + account pair only, so nobody can lock someone else out of
+  // their account from a different address.
+  const ip = clientIp(req, env);
+  const pairKey = `login-fail:${ip}:${username.toLowerCase()}`;
+  const WINDOW = 15 * 60 * 1000;
+  await throttle(env, "login-ip:" + ip, 30, WINDOW);
+  await checkFailures(env, pairKey, 10, WINDOW);
   const row = await env.DB.prepare("SELECT id, username, pass_hash, pass_salt, pass_iter, disabled FROM users WHERE username_lc = ?")
     .bind(username.toLowerCase())
     .first<{ id: string; username: string; pass_hash: string; pass_salt: string; pass_iter: number; disabled: number }>();
@@ -61,14 +72,18 @@ route("POST", "/api/auth/login", async (req, env) => {
   const ok = row
     ? await verifyPassword(password, row.pass_hash, row.pass_salt, row.pass_iter)
     : (await hashPassword(password), false);
-  if (!row || !ok || row.disabled) fail(401, "Wrong username or password.");
+  if (!row || !ok || row.disabled) {
+    await countFailure(env, pairKey, WINDOW);
+    fail(401, "Wrong username or password.");
+  }
+  await clearFailures(env, pairKey);
   await env.DB.prepare("UPDATE users SET seen_at = ? WHERE id = ?").bind(Date.now(), row.id).run();
   return withSession(env, req, row.id, { user: { id: row.id, username: row.username } });
 });
 
 route("POST", "/api/auth/logout", async (req, env) => {
   await deleteSession(env, req);
-  return json({ ok: true }, { headers: { "Set-Cookie": setCookie(SESSION_COOKIE, "", 0, isSecure(req)) } });
+  return json({ ok: true }, { headers: { "Set-Cookie": setCookie(sessionCookieName(isSecure(req)), "", 0, isSecure(req)) } });
 });
 
 route("GET", "/api/me", async (req, env) => {
@@ -92,11 +107,15 @@ route("PATCH", "/api/me", async (req, env) => {
 // ---------- profiles and games ----------
 
 route("GET", "/api/users/:name", async (req, env, p) => {
-  const user = await env.DB.prepare("SELECT id, username, created_at, seen_at, bio, country, flagged FROM users WHERE username_lc = ? AND disabled = 0")
-    .bind(decodeURIComponent(p.name).toLowerCase())
-    .first<{ id: string; username: string; created_at: number; seen_at: number; bio: string; country: string; flagged: number }>();
+  const user = await env.DB.prepare("SELECT id, username, created_at, seen_at, bio, country FROM users WHERE username_lc = ? AND disabled = 0")
+    .bind(decodeParam(p.name).toLowerCase())
+    .first<{ id: string; username: string; created_at: number; seen_at: number; bio: string; country: string }>();
   if (!user) fail(404, "No such player.");
   const ratings = await ratingsOf(env, user.id);
+  const viewer = await currentUser(env, req);
+  const blocked = viewer
+    ? !!(await env.DB.prepare("SELECT 1 FROM blocks WHERE blocker_id = ? AND blocked_id = ?").bind(viewer.id, user.id).first())
+    : false;
   const games = await gamesOf(env, user.id, Date.now() + 1, 20);
   const counts = await env.DB.prepare(
     "SELECT COUNT(*) AS n, SUM(rated) AS rated FROM games WHERE white_id = ?1 OR black_id = ?1",
@@ -104,17 +123,20 @@ route("GET", "/api/users/:name", async (req, env, p) => {
     .bind(user.id)
     .first<{ n: number; rated: number | null }>();
   return json({
-    user: { username: user.username, createdAt: user.created_at, seenAt: user.seen_at, bio: user.bio, country: user.country, flagged: !!user.flagged },
+    user: { username: user.username, createdAt: user.created_at, seenAt: user.seen_at, bio: user.bio, country: user.country },
     ratings,
     games,
     counts: { games: counts?.n ?? 0, rated: counts?.rated ?? 0 },
+    blocked,
   });
 });
 
 route("GET", "/api/users/:name/games", async (req, env, p, url) => {
-  const user = await env.DB.prepare("SELECT id FROM users WHERE username_lc = ?").bind(decodeURIComponent(p.name).toLowerCase()).first<{ id: string }>();
+  const user = await env.DB.prepare("SELECT id FROM users WHERE username_lc = ? AND disabled = 0").bind(decodeParam(p.name).toLowerCase()).first<{ id: string }>();
   if (!user) fail(404, "No such player.");
-  const before = Number(url.searchParams.get("before") ?? Date.now() + 1);
+  const raw = url.searchParams.get("before");
+  const before = raw === null ? Date.now() + 1 : Number(raw);
+  if (raw !== null && (raw === "" || !Number.isFinite(before))) fail(400, "Bad 'before'.");
   return json({ games: await gamesOf(env, user.id, before, 30) });
 });
 
@@ -147,11 +169,11 @@ route("POST", "/api/games", async (req, env) => {
   for (const m of moves) if (!tryUci(chess, m)) fail(400, `Illegal move ${m}.`);
   const result = str(b.result, "result", 8);
   if (!["1-0", "0-1", "1/2-1/2"].includes(result)) fail(400, "Bad result.");
-  const reason = str(b.reason, "reason", 20);
-  const end = positionEnd(chess);
-  if (["checkmate", "stalemate", "insufficient", "threefold", "fifty-move"].includes(reason) && (!end || end.result !== result)) {
-    fail(400, "The result doesn't match the final position.");
-  }
+  const reason = str(b.reason, "reason", 24);
+  checkEnding(positionEnd(chess), result, reason);
+  const oppRating = typeof b.opponentRating === "number" && Number.isFinite(b.opponentRating) && b.opponentRating >= 0 && b.opponentRating <= 4000
+    ? Math.round(b.opponentRating)
+    : null;
   const color = b.color === "black" ? "black" : "white";
   const opponent = str(b.opponent ?? "Opponent", "opponent", 40);
   const tc = str(b.tc ?? "-", "tc", 12);
@@ -159,7 +181,8 @@ route("POST", "/api/games", async (req, env) => {
   const speed = m ? speedOf({ initial: +m[1], increment: +m[2] }) : "correspondence";
   const id = randomId(8);
   const now = Date.now();
-  const me = kind === "local" ? "White" : u.username;
+  // Same-device games belong to the account on both sides; bot games on the player's side only.
+  const local = kind === "local";
   await env.DB.prepare(
     `INSERT INTO games (id, kind, rated, speed, tc, white_id, black_id, white_name, black_name, white_rating, black_rating,
       result, reason, start_fen, moves, clocks, created_at, ended_at)
@@ -167,12 +190,12 @@ route("POST", "/api/games", async (req, env) => {
   )
     .bind(
       id, kind, speed, tc,
-      color === "white" ? u.id : null,
-      color === "black" ? u.id : kind === "local" ? u.id : null,
-      color === "white" ? me : kind === "local" ? me : opponent,
-      color === "black" ? u.username : kind === "local" ? "Black" : opponent,
-      color === "white" ? null : typeof b.opponentRating === "number" ? Math.round(b.opponentRating) : null,
-      color === "black" ? null : typeof b.opponentRating === "number" ? Math.round(b.opponentRating) : null,
+      local || color === "white" ? u.id : null,
+      local || color === "black" ? u.id : null,
+      local ? "White" : color === "white" ? u.username : opponent,
+      local ? "Black" : color === "black" ? u.username : opponent,
+      local || color === "white" ? null : oppRating,
+      local || color === "black" ? null : oppRating,
       result, reason, startFen, moves.join(" "),
       Array.isArray(b.clocks) ? JSON.stringify((b.clocks as unknown[]).slice(0, 1000).map((x) => (typeof x === "number" ? Math.round(x) : null))) : null,
       now, now,
@@ -181,16 +204,168 @@ route("POST", "/api/games", async (req, env) => {
   return json({ id }, { status: 201 });
 });
 
+
+// ---------- online play ----------
+
+function wsUpgrade(req: Request): boolean {
+  return req.headers.get("Upgrade")?.toLowerCase() === "websocket";
+}
+
+route("GET", "/api/lobby/ws", async (req, env) => {
+  if (!wsUpgrade(req)) fail(426, "Expected a WebSocket.");
+  const u = await requireUser(env, req);
+  const headers = new Headers({ Upgrade: "websocket", "X-User-Id": u.id, "X-User-Name": u.username, "X-Flagged": u.flagged ? "1" : "0" });
+  return env.LOBBY.get(env.LOBBY.idFromName("main")).fetch("https://lobby/ws", { headers });
+});
+
+route("GET", "/api/games/:id/ws", async (req, env, p) => {
+  if (!wsUpgrade(req)) fail(426, "Expected a WebSocket.");
+  if (!/^[A-Za-z0-9_-]{6,24}$/.test(p.id)) fail(404, "No such game.");
+  const u = await currentUser(env, req);
+  const headers = new Headers({ Upgrade: "websocket" });
+  if (u) {
+    headers.set("X-User-Id", u.id);
+    const rows = await env.DB.prepare("SELECT blocked_id FROM blocks WHERE blocker_id = ?").bind(u.id).all<{ blocked_id: string }>();
+    headers.set("X-Blocked", rows.results.map((r) => r.blocked_id).join(","));
+  }
+  return env.GAME_ROOM.get(env.GAME_ROOM.idFromName(p.id)).fetch("https://room/ws", { headers });
+});
+
+/** Live game state over plain HTTP (404 once there is no live room). */
+route("GET", "/api/games/:id/live", async (req, env, p) => {
+  if (!/^[A-Za-z0-9_-]{6,24}$/.test(p.id)) fail(404, "No such game.");
+  const res = await env.GAME_ROOM.get(env.GAME_ROOM.idFromName(p.id)).fetch("https://room/snapshot");
+  if (!res.ok) fail(404, "No such game.");
+  return json({ game: await res.json() });
+});
+
+route("POST", "/api/challenges", async (req, env) => {
+  const u = await requireUser(env, req);
+  await throttle(env, "challenge:" + u.id, 30, 60 * 60 * 1000);
+  const b = await body<{ tc?: unknown; color?: unknown; rated?: unknown }>(req);
+  const tc = str(b.tc, "Time control", 12);
+  if (!ONLINE_TCS.includes(tc)) fail(400, "Pick one of the listed time controls.");
+  const color = b.color === "white" || b.color === "black" ? b.color : "random";
+  const id = randomId(8);
+  await env.DB.prepare("INSERT INTO challenges (id, from_id, tc, color, rated, status, created_at) VALUES (?, ?, ?, ?, ?, 'open', ?)")
+    .bind(id, u.id, tc, color, b.rated ? 1 : 0, Date.now())
+    .run();
+  return json({ id }, { status: 201 });
+});
+
+route("GET", "/api/challenges/:id", async (req, env, p) => {
+  const c = await env.DB.prepare(
+    "SELECT c.*, u.username AS from_name FROM challenges c JOIN users u ON u.id = c.from_id WHERE c.id = ?",
+  )
+    .bind(p.id)
+    .first<{ id: string; from_id: string; from_name: string; tc: string; color: string; rated: number; status: string; game_id: string | null; created_at: number }>();
+  if (!c) fail(404, "No such challenge.");
+  const u = await currentUser(env, req);
+  // Challenge links expire after a day.
+  const expired = c.status === "open" && Date.now() - c.created_at > 864e5;
+  return json({
+    id: c.id,
+    from: c.from_name,
+    tc: c.tc,
+    color: c.color,
+    rated: !!c.rated,
+    status: expired ? "expired" : c.status,
+    gameId: c.game_id,
+    mine: u?.id === c.from_id,
+  });
+});
+
+route("POST", "/api/challenges/:id/accept", async (req, env, p) => {
+  const u = await requireUser(env, req);
+  const c = await env.DB.prepare("SELECT * FROM challenges WHERE id = ?")
+    .bind(p.id)
+    .first<{ id: string; from_id: string; tc: string; color: string; rated: number; status: string; created_at: number }>();
+  if (!c) fail(404, "No such challenge.");
+  if (c.from_id === u.id) fail(400, "That's your own challenge. Send the link to a friend.");
+  if (c.status !== "open" || Date.now() - c.created_at > 864e5) fail(409, "This challenge is no longer open.");
+  const blockedEither = await env.DB.prepare(
+    "SELECT 1 FROM blocks WHERE (blocker_id = ?1 AND blocked_id = ?2) OR (blocker_id = ?2 AND blocked_id = ?1)",
+  )
+    .bind(u.id, c.from_id)
+    .first();
+  if (blockedEither) fail(403, "You can't play this player.");
+  const gameId = randomId(9);
+  // Claim the challenge first so two people can't both accept it.
+  const claim = await env.DB.prepare("UPDATE challenges SET status = 'accepted', game_id = ? WHERE id = ? AND status = 'open'").bind(gameId, c.id).run();
+  if (!claim.meta.changes) fail(409, "Someone else accepted it first.");
+  const from = await env.DB.prepare("SELECT id, username FROM users WHERE id = ?").bind(c.from_id).first<{ id: string; username: string }>();
+  if (!from) fail(404, "The challenger's account is gone.");
+  const tc = parseTcKey(c.tc)!;
+  const speed = speedOf(tc);
+  const [challenger, acceptor] = await Promise.all([playerRef(env, from, speed), playerRef(env, { id: u.id, username: u.username }, speed)]);
+  const challengerWhite = c.color === "white" || (c.color === "random" && Math.random() < 0.5);
+  const init: InitBody = {
+    id: gameId,
+    white: challengerWhite ? challenger : acceptor,
+    black: challengerWhite ? acceptor : challenger,
+    tc,
+    rated: !!c.rated,
+  };
+  const res = await env.GAME_ROOM.get(env.GAME_ROOM.idFromName(gameId)).fetch("https://room/init", { method: "POST", body: JSON.stringify(init) });
+  if (!res.ok) fail(500, "Couldn't start the game.");
+  return json({ gameId });
+});
+
+route("DELETE", "/api/challenges/:id", async (req, env, p) => {
+  const u = await requireUser(env, req);
+  await env.DB.prepare("UPDATE challenges SET status = 'cancelled' WHERE id = ? AND from_id = ? AND status = 'open'").bind(p.id, u.id).run();
+  return json({ ok: true });
+});
+
+// ---------- block and report ----------
+
+async function userIdByName(env: Env, name: string): Promise<string> {
+  const r = await env.DB.prepare("SELECT id FROM users WHERE username_lc = ? AND disabled = 0").bind(decodeParam(name).toLowerCase()).first<{ id: string }>();
+  if (!r) fail(404, "No such player.");
+  return r.id;
+}
+
+route("POST", "/api/users/:name/block", async (req, env, p) => {
+  const u = await requireUser(env, req);
+  const id = await userIdByName(env, p.name);
+  if (id === u.id) fail(400, "You can't block yourself.");
+  await env.DB.prepare("INSERT OR IGNORE INTO blocks (blocker_id, blocked_id, created_at) VALUES (?, ?, ?)").bind(u.id, id, Date.now()).run();
+  return json({ blocked: true });
+});
+
+route("DELETE", "/api/users/:name/block", async (req, env, p) => {
+  const u = await requireUser(env, req);
+  const id = await userIdByName(env, p.name);
+  await env.DB.prepare("DELETE FROM blocks WHERE blocker_id = ? AND blocked_id = ?").bind(u.id, id).run();
+  return json({ blocked: false });
+});
+
+route("POST", "/api/reports", async (req, env) => {
+  const u = await requireUser(env, req);
+  await throttle(env, "report:" + u.id, 20, 24 * 60 * 60 * 1000);
+  const b = await body<{ username?: unknown; gameId?: unknown; reason?: unknown; note?: unknown }>(req);
+  const id = await userIdByName(env, str(b.username, "Player", 40));
+  if (id === u.id) fail(400, "You can't report yourself.");
+  const reason = b.reason === "cheating" || b.reason === "abuse" ? b.reason : "other";
+  const note = b.note === undefined ? "" : str(b.note, "Note", 500);
+  const gameId = typeof b.gameId === "string" && /^[A-Za-z0-9_-]{6,24}$/.test(b.gameId) ? b.gameId : null;
+  await env.DB.prepare("INSERT OR IGNORE INTO reports (reporter_id, reported_id, game_id, reason, note, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+    .bind(u.id, id, gameId, reason, note, Date.now())
+    .run();
+  await reviewFlag(env, id);
+  return json({ ok: true }, { status: 201 });
+});
+
 // ---------- helpers ----------
 
 async function ratingsOf(env: Env, userId: string) {
-  const rows = await env.DB.prepare("SELECT speed, rating, rd, vol, games, wins, losses, draws, best FROM ratings WHERE user_id = ?")
+  const rows = await env.DB.prepare("SELECT speed, rating, rd, vol, games, wins, losses, draws, best, updated_at FROM ratings WHERE user_id = ?")
     .bind(userId)
-    .all<{ speed: string; rating: number; rd: number; vol: number; games: number; wins: number; losses: number; draws: number; best: number | null }>();
+    .all<{ speed: string; rating: number; rd: number; vol: number; games: number; wins: number; losses: number; draws: number; best: number | null; updated_at: number }>();
   const by = new Map(rows.results.map((r) => [r.speed, r]));
   return SPEEDS.map((speed) => {
     const r = by.get(speed);
-    const g = r ?? { ...DEFAULT_GLICKO, games: 0, wins: 0, losses: 0, draws: 0, best: null };
+    const g = r ? { ...r, ...current(r) } : { ...DEFAULT_GLICKO, games: 0, wins: 0, losses: 0, draws: 0, best: null };
     return {
       speed,
       rating: Math.round(g.rating),
@@ -240,21 +415,44 @@ function isSecure(req: Request) {
 }
 
 async function withSession(env: Env, req: Request, userId: string, data: unknown, status = 200) {
+  // A new sign-in on this browser ends whatever session it had before.
+  await deleteSession(env, req);
   const token = await createSession(env, userId);
-  return json(data, { status, headers: { "Set-Cookie": setCookie(SESSION_COOKIE, token, SESSION_DAYS * 86400, isSecure(req)) } });
+  const secure = isSecure(req);
+  return json(data, { status, headers: { "Set-Cookie": setCookie(sessionCookieName(secure), token, SESSION_DAYS * 86400, secure) } });
 }
 
-/** CSRF guard: state-changing requests must come from our own pages. */
+/**
+ * CSRF guard: state-changing requests and WebSocket upgrades (which carry
+ * the session cookie) must come from our own pages.
+ */
 function sameOrigin(req: Request): boolean {
-  if (req.method === "GET" || req.method === "HEAD") return true;
+  if ((req.method === "GET" || req.method === "HEAD") && !wsUpgrade(req)) return true;
   const origin = req.headers.get("Origin");
   if (!origin) return false;
-  try {
-    const host = new URL(origin).host;
-    return ALLOWED_HOSTS.includes(host) || host.endsWith(".woodpusher.pages.dev");
-  } catch {
-    return false;
+  if (ALLOWED_ORIGINS.includes(origin)) return true;
+  // Local development: the page's own origin, or the Vite dev server.
+  const url = new URL(req.url);
+  if (url.hostname !== "localhost" && url.hostname !== "127.0.0.1") return false;
+  return origin === url.origin || DEV_ORIGINS.includes(origin);
+}
+
+const POSITION_REASONS = ["checkmate", "stalemate", "insufficient", "threefold", "fifty-move"];
+const DRAW_REASONS = ["agreement", "timeout-vs-insufficient"];
+const DECISIVE_REASONS = ["resign", "timeout", "abandoned"];
+
+/** A saved game's result and reason must agree with each other and with the final position. */
+function checkEnding(end: ReturnType<typeof positionEnd>, result: string, reason: string) {
+  if (POSITION_REASONS.includes(reason)) {
+    if (!end || end.reason !== reason || end.result !== result) fail(400, "The result doesn't match the final position.");
+    return;
   }
+  if (end) fail(400, "The final position already decides the game.");
+  if (DRAW_REASONS.includes(reason)) {
+    if (result !== "1/2-1/2") fail(400, "That ending is a draw.");
+  } else if (DECISIVE_REASONS.includes(reason)) {
+    if (result === "1/2-1/2") fail(400, "That ending has a winner.");
+  } else fail(400, "Unknown reason.");
 }
 
 export default {

@@ -1,4 +1,5 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
+import { tcLabel } from "../../shared/clock";
 import { api, ApiError, type RatingOut } from "../lib/api";
 import { useMe } from "../lib/me";
 
@@ -31,18 +32,26 @@ export function Profile({ name }: { name: string }) {
   const [error, setError] = useState<string | null>(null);
   const [more, setMore] = useState<GameRow[]>([]);
   const [done, setDone] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const current = useRef(name);
+  current.current = name;
 
   useEffect(() => {
+    let live = true;
     setData(null);
     setError(null);
     setMore([]);
     setDone(false);
     api<ProfileData>(`/api/users/${encodeURIComponent(name)}`)
       .then((d) => {
+        if (!live) return;
         setData(d);
         setDone(d.games.length < 20);
       })
-      .catch((e) => setError(e instanceof ApiError ? e.message : "Couldn't load this profile."));
+      .catch((e) => live && setError(e instanceof ApiError ? e.message : "Couldn't load this profile."));
+    return () => {
+      live = false;
+    };
   }, [name]);
 
   if (error) return <div class="empty-state"><h1>{error}</h1><p><a href="/">Back to the start</a></p></div>;
@@ -54,10 +63,19 @@ export function Profile({ name }: { name: string }) {
 
   async function loadMore() {
     const last = games[games.length - 1];
-    if (!last) return;
-    const r = await api<{ games: GameRow[] }>(`/api/users/${encodeURIComponent(name)}/games?before=${last.endedAt}`);
-    setMore([...more, ...r.games]);
-    if (r.games.length < 30) setDone(true);
+    if (!last || loadingMore) return;
+    const forName = name;
+    setLoadingMore(true);
+    try {
+      const r = await api<{ games: GameRow[] }>(`/api/users/${encodeURIComponent(forName)}/games?before=${last.endedAt}`);
+      if (current.current !== forName) return;
+      setMore((prev) => [...prev, ...r.games]);
+      if (r.games.length < 30) setDone(true);
+    } catch {
+      // leave the button so it can be tried again
+    } finally {
+      setLoadingMore(false);
+    }
   }
 
   return (
@@ -72,7 +90,6 @@ export function Profile({ name }: { name: string }) {
             {" · "}last seen {ago(data.user.seenAt)}
           </p>
           {data.user.bio && <p class="profile-bio">{data.user.bio}</p>}
-          {data.user.flagged && <p class="flag-note">This account is under fair-play review.</p>}
         </div>
         {mine && <a class="btn-quiet" href="/settings#account">Edit profile</a>}
       </header>
@@ -103,14 +120,16 @@ export function Profile({ name }: { name: string }) {
             {games.map((g) => {
               const you = g.youWhite ? g.white : g.black;
               const opp = g.youWhite ? g.black : g.white;
-              const score = g.result === "1/2-1/2" ? "draw" : (g.result === "1-0") === g.youWhite ? "win" : "loss";
+              const local = g.kind === "local";
+              const score = local || g.result === "1/2-1/2" ? "draw" : (g.result === "1-0") === g.youWhite ? "win" : "loss";
+              const resultText = local ? g.result.replace("1/2", "½").replace("1/2", "½") : score === "win" ? "Won" : score === "loss" ? "Lost" : "Draw";
               return (
                 <li>
-                  <a href={`/analysis?game=${g.id}`} class={"game-row " + score}>
-                    <span class="gr-result">{score === "win" ? "Won" : score === "loss" ? "Lost" : "Draw"}</span>
+                  <a href={`/analysis?game=${g.id}`} class={"game-row " + (local ? "neutral" : score)}>
+                    <span class="gr-result">{resultText}</span>
                     <span class="gr-opp">
-                      vs {opp.name}
-                      {opp.rating ? <span class="muted"> ({opp.rating})</span> : null}
+                      {local ? "Two players, one screen" : <>vs {opp.name}</>}
+                      {!local && opp.rating ? <span class="muted"> ({opp.rating})</span> : null}
                     </span>
                     <span class="gr-meta muted">
                       {kindLabel(g)} · {Math.ceil(g.plies / 2)} moves · {g.reason}
@@ -125,14 +144,17 @@ export function Profile({ name }: { name: string }) {
             })}
           </ul>
         )}
-        {!done && games.length > 0 && <button class="btn-quiet" onClick={loadMore}>Older games</button>}
+        {!done && games.length > 0 && (
+          <button class="btn-quiet" disabled={loadingMore} onClick={loadMore}>{loadingMore ? "Loading…" : "Older games"}</button>
+        )}
       </section>
     </div>
   );
 }
 
 function kindLabel(g: GameRow): string {
-  const tc = g.tc === "-" ? "untimed" : g.tc;
+  const m = /^(\d+)\+(\d+)$/.exec(g.tc);
+  const tc = m && +m[1] > 0 ? tcLabel({ initial: +m[1], increment: +m[2] }) : "untimed";
   if (g.kind === "online") return `${g.rated ? "Rated" : "Casual"} ${SPEED_LABEL[g.speed]?.toLowerCase()} ${tc}`;
   if (g.kind === "coach") return `Coach game, ${tc}`;
   if (g.kind === "bot") return `Bot game, ${tc}`;

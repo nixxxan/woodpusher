@@ -47,3 +47,12 @@ describe("chat filter", () => {
     expect(filterChat("monkeys sing").masked).toBe(false);
   });
 });
+it("no false positives on innocent names; spaced-out phrases caught", () => {
+  for (const ok of ["Stephens", "Athens", "Spike", "Pisces", "Piston", "Despise", "Dickens", "Retardant", "Chinking", "Scunthorpe", "Hancock", "Spica"]) expect(isOffensiveName(ok), ok).toBe(false);
+  for (const bad of ["retard", "x_retard", "fuckface", "f4gg0t", "DICK", "big-dick", "nigg3r"]) expect(isOffensiveName(bad), bad).toBe(true);
+  expect(filterChat("k. y. s").text).toBe("[removed]");
+  expect(filterChat("k  y  s").text).toBe("[removed]");
+  expect(filterChat("you retard").masked).toBe(true);
+  expect(filterChat("flame retardant spike").masked).toBe(false);
+  expect(checkUsername("Stephens")).toBe(null);
+});

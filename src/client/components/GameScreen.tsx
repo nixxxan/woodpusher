@@ -34,6 +34,10 @@ export interface GameScreenProps {
   moveLabels?: (string | undefined)[];
   /** Flip the board for the side to move in pass-and-play. */
   autoFlip?: boolean;
+  /** watching only: no moves, no resign */
+  spectator?: boolean;
+  /** hide the resign/abort button (e.g. while reconnecting) */
+  hideResign?: boolean;
 }
 
 export function GameScreen(p: GameScreenProps) {
@@ -106,7 +110,7 @@ export function GameScreen(p: GameScreenProps) {
     return () => window.removeEventListener("keydown", h);
   }, [s]);
 
-  const movable: Color | "both" | null = s.end || !isLive ? null : p.you;
+  const movable: Color | "both" | null = s.end || !isLive || p.spectator ? null : p.you;
 
   function strip(color: Color) {
     const running = !!s.clock && s.clock.running === color && !s.end;
@@ -134,7 +138,7 @@ export function GameScreen(p: GameScreenProps) {
           movable={movable}
           lastMove={last ? [last.uci.slice(0, 2), last.uci.slice(2, 4)] : undefined}
           onMove={(u) => p.onUserMove?.(u)}
-          premoves={p.you !== "both"}
+          premoves={p.you !== "both" && !p.spectator}
           premoveTick={p.premoveTick}
           shapes={isLive ? p.shapes : undefined}
         />
@@ -168,7 +172,7 @@ export function GameScreen(p: GameScreenProps) {
                   <Icon name="half" /> Offer draw
                 </button>
               )}
-              {confirm ? (
+              {p.spectator || p.hideResign ? null : confirm ? (
                 <span class="confirm">
                   {confirm === "abort" ? "Abort the game?" : "Resign?"}
                   <button class="btn-danger" onClick={() => { const c = confirm; setConfirm(null); act(c); }}>Yes</button>

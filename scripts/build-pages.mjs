@@ -21,9 +21,11 @@ export default {
       headers.delete("X-WP-Client-IP");
       if (env.PROXY_SECRET) {
         headers.set("X-WP-Proxy", env.PROXY_SECRET);
-        headers.set("X-WP-Client-IP", req.headers.get("CF-Connecting-IP") ?? "");
+        const ip = req.headers.get("CF-Connecting-IP");
+        if (ip) headers.set("X-WP-Client-IP", ip);
       }
-      return fetch(new Request(target, { method: req.method, headers, body: req.body, redirect: "manual" }));
+      const hasBody = req.method !== "GET" && req.method !== "HEAD";
+      return fetch(new Request(target, { method: req.method, headers, body: hasBody ? req.body : undefined, redirect: "manual" }));
     }
     return env.ASSETS.fetch(req);
   },

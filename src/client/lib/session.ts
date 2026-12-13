@@ -162,7 +162,7 @@ export class GameSession {
   }
 
   /** Ends the game if a flag has fallen. Returns true if it did. */
-  private checkFlag(now: number): boolean {
+  protected checkFlag(now: number): boolean {
     if (!this.clock || this.end) return false;
     const f = flagged(this.clock, now);
     if (!f) return false;
@@ -174,12 +174,12 @@ export class GameSession {
 
   // A setInterval (not requestAnimationFrame) so flag-fall is still detected
   // in background tabs; it only runs while a clock is actually running.
-  private ensureTicking() {
+  protected ensureTicking() {
     if (this.timer !== null || this.end || !this.clock?.running) return;
     this.timer = setInterval(this.tick, 100) as unknown as number;
     document.addEventListener("visibilitychange", this.tick);
   }
-  private stopTicking() {
+  protected stopTicking() {
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
     document.removeEventListener("visibilitychange", this.tick);

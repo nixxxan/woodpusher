@@ -1,5 +1,9 @@
+import { radioProps } from "../lib/a11y";
 import { useState } from "preact/hooks";
-import { TIME_CONTROLS, tcParam, tcLabel } from "../lib/timecontrols";
+import { TIME_CONTROLS, tcParam, tcLabel, speedOf } from "../lib/timecontrols";
+import { parseTcKey } from "../../shared/protocol";
+
+const ONLINE_QUICK = ["60+0", "180+0", "180+2", "300+0", "300+3", "600+0", "600+5", "900+10"];
 import { navigate } from "../lib/router";
 import { unlockAudio } from "../lib/sound";
 import { ReplayBoard, OPERA_GAME } from "../components/ReplayBoard";
@@ -37,7 +41,7 @@ export function Home() {
             <h1 class="section-title">Play a bot</h1>
             <div class="chip-row compact" role="radiogroup" aria-label="Clock">
               {QUICK_TCS.map((t) => (
-                <button role="radio" aria-checked={sameTc(t, tc)} class={"chip" + (sameTc(t, tc) ? " on" : "")} onClick={() => pick(t)}>
+                <button {...radioProps(sameTc(t, tc))} class={"chip" + (sameTc(t, tc) ? " on" : "")} onClick={() => pick(t)}>
                   {t ? tcLabel(t) : "No clock"}
                 </button>
               ))}
@@ -69,6 +73,24 @@ export function Home() {
               <a class="see-all" href="/bots">All bots, with their stories →</a>
               <small class="muted">~ marks an estimated rating</small>
             </span>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="play-head">
+            <h2 class="section-title">Play a person online</h2>
+            <a class="see-all" href="/play/friend">Challenge a friend →</a>
+          </div>
+          <div class="tc-grid">
+            {ONLINE_QUICK.map((k) => {
+              const t = parseTcKey(k)!;
+              return (
+                <button class="tc" onClick={() => { unlockAudio(); navigate(`/play/online?tc=${encodeURIComponent(k)}&go=1`); }}>
+                  <span class="tc-main">{tcLabel(t)}</span>
+                  <span class="tc-sub">{speedOf(t)}</span>
+                </button>
+              );
+            })}
           </div>
         </section>
 

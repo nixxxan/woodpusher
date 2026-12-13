@@ -19,6 +19,8 @@ export function Auth({ mode, query }: { mode: "login" | "signup"; query: URLSear
     if (isSignup) {
       const err = checkUsername(name) ?? checkPassword(password, name);
       if (err) return setError(err);
+    } else if (!name || !password) {
+      return setError("Enter your username and password.");
     }
     setBusy(true);
     try {
@@ -51,10 +53,12 @@ export function Auth({ mode, query }: { mode: "login" | "signup"; query: URLSear
             spellcheck={false}
             maxLength={20}
             required
+            aria-invalid={!!error}
+            aria-describedby={isSignup ? "username-help" : undefined}
             value={username}
             onInput={(e) => setUsername((e.target as HTMLInputElement).value)}
           />
-          {isSignup && <small class="muted">3–20 letters, digits, _ or -. Shown to other players.</small>}
+          {isSignup && <small class="muted" id="username-help">3–20 letters, digits, _ or -. Shown to other players.</small>}
         </div>
         <div class="field">
           <label for="password">Password</label>
@@ -65,11 +69,13 @@ export function Auth({ mode, query }: { mode: "login" | "signup"; query: URLSear
             autocomplete={isSignup ? "new-password" : "current-password"}
             minLength={isSignup ? 8 : undefined}
             required
+            aria-invalid={!!error}
+            aria-describedby={isSignup ? "password-help" : undefined}
             value={password}
             onInput={(e) => setPassword((e.target as HTMLInputElement).value)}
           />
           {isSignup && (
-            <small class="muted">
+            <small class="muted" id="password-help">
               At least 8 characters. There's no email, so there's no password reset: a password manager is a good idea.
             </small>
           )}
@@ -99,7 +105,14 @@ export function Auth({ mode, query }: { mode: "login" | "signup"; query: URLSear
 }
 
 /** Only follow same-site paths after login. */
+/** Only same-site paths; anything a URL parser could read as another site goes home. */
 function safeNext(n: string | null): string {
-  if (!n || !n.startsWith("/") || n.startsWith("//") || n.startsWith("/\\")) return "/";
-  return n;
+  if (!n || !n.startsWith("/") || /[\x00-\x1f\\]/.test(n)) return "/";
+  try {
+    const u = new URL(n, location.origin);
+    if (u.origin !== location.origin) return "/";
+    return u.pathname + u.search + u.hash;
+  } catch {
+    return "/";
+  }
 }

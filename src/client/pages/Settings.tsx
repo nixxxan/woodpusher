@@ -1,3 +1,4 @@
+import { radioProps } from "../lib/a11y";
 import { useEffect, useState } from "preact/hooks";
 import { settings, type Settings as S } from "../lib/settings";
 import { useMe } from "../lib/me";
@@ -48,8 +49,7 @@ export function Settings() {
         <div class="board-swatches" role="radiogroup" aria-label="Board colours">
           {BOARDS.map((b) => (
             <button
-              role="radio"
-              aria-checked={s.board === b.id}
+              {...radioProps(s.board === b.id)}
               class={"swatch" + (s.board === b.id ? " on" : "")}
               onClick={() => set({ board: b.id })}
             >
@@ -117,23 +117,38 @@ function AccountForm({ username }: { username: string }) {
   const [bio, setBio] = useState("");
   const [country, setCountry] = useState("");
   const [status, setStatus] = useState<string | null>(null);
+  // The form stays disabled until the current values have loaded, so saving
+  // can never send blanks over a bio that simply hadn't arrived yet.
+  const [ready, setReady] = useState(false);
+  const [busy, setBusy] = useState(false);
   useEffect(() => {
+    let live = true;
+    setReady(false);
     api<{ user: { bio: string; country: string } }>(`/api/users/${encodeURIComponent(username)}`)
       .then((d) => {
+        if (!live) return;
         setBio(d.user.bio);
         setCountry(d.user.country);
+        setReady(true);
       })
-      .catch(() => {});
+      .catch(() => live && setStatus("Couldn't load your profile. Reload to try again."));
+    return () => {
+      live = false;
+    };
   }, [username]);
 
   async function save(e: Event) {
     e.preventDefault();
+    if (!ready || busy) return;
     setStatus(null);
+    setBusy(true);
     try {
       await api("/api/me", { method: "PATCH", body: { bio, country } });
       setStatus("Saved.");
     } catch (err) {
       setStatus(err instanceof ApiError ? err.message : "Couldn't save.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -142,16 +157,29 @@ function AccountForm({ username }: { username: string }) {
       <p>Signed in as <a href={`/@/${username}`}><strong>{username}</strong></a>.</p>
       <div class="field">
         <label for="bio">About you</label>
-        <textarea id="bio" rows={3} maxLength={400} value={bio} onInput={(e) => setBio((e.target as HTMLTextAreaElement).value)} />
+        <textarea id="bio" rows={3} maxLength={400} disabled={!ready} value={bio} onInput={(e) => setBio((e.target as HTMLTextAreaElement).value)} />
       </div>
       <div class="field">
         <label for="country">Country code (optional)</label>
-        <input id="country" maxLength={2} autocapitalize="characters" value={country} placeholder="e.g. AU" onInput={(e) => setCountry((e.target as HTMLInputElement).value.toUpperCase())} />
+        <input id="country" maxLength={2} autocapitalize="characters" disabled={!ready} value={country} placeholder="e.g. AU" onInput={(e) => setCountry((e.target as HTMLInputElement).value.toUpperCase())} />
       </div>
       {status && <p class="muted" role="status">{status}</p>}
       <div class="btn-row">
-        <button class="btn" type="submit">Save profile</button>
-        <button class="btn-quiet" type="button" onClick={async () => { await logout(); navigate("/"); }}>Log out</button>
+        <button class="btn" type="submit" disabled={!ready || busy}>{busy ? "Saving…" : "Save profile"}</button>
+        <button
+          class="btn-quiet"
+          type="button"
+          onClick={async () => {
+            try {
+              await logout();
+              navigate("/");
+            } catch {
+              setStatus("Couldn't log out: no connection to the server. Try again.");
+            }
+          }}
+        >
+          Log out
+        </button>
       </div>
     </form>
   );

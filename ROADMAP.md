@@ -79,9 +79,29 @@ screenshots with a written critique, a deploy, and a read-only review by
 | 1 Play | Done, deployed, reviewed by agy; findings fixed. |
 | 2 Bots | Done, deployed. 1,000 rating games in RATINGS.md. Reviewed by agy; findings fixed (see below). |
 | 3 Coach and analysis | Done, deployed. Reviewed with milestone 2. |
-| 4 Accounts | Done: signup/login, profiles, game history, Glicko-2 per time control (ratings move only in rated online games, milestone 5). |
-| 5 Online | Next. |
+| 4 Accounts | Done, deployed. Reviewed by agy (18 findings, all real); fixed (see below). |
+| 5 Online | Done: queue, challenge links, server rooms with server clocks, reconnects, rated games, chat filter, block, report, fair-play signals. Tested by `scripts/online-smoke.mjs` (37 checks), `online-timing.mjs` (flag, first-move abort, abandonment) and `online-ui.mjs` (two browsers). |
 | 6 More | Not started. |
+
+### Fixed after the milestone 4 review
+- CSRF: exact origins only (no wildcard preview subdomains, no plain
+  http), JSON content type checked properly, `__Host-` session cookie on
+  https so a sibling subdomain can't plant one.
+- Login limits count failures per IP and account pair, so nobody can
+  lock someone else out; the throttle is one atomic statement.
+- Signing in ends the browser's previous session; disabled accounts'
+  games are hidden; bad percent-escapes, `null` bodies and bad `before`
+  values answer 400, not 500.
+- Saved games: result and reason must agree with each other and the
+  final position; opponent rating bounded.
+- Client: stale `/api/me` answers can't overwrite a login, failed logout
+  says so, settings can't save blanks before loading, profile requests
+  can't cross, `next=` can't leave the site, router can't crash on `%`.
+- Word list rebuilt (several entries were misspelt and some matched
+  innocent names such as "Stephens" and "Spike"); short words that are
+  parts of innocent words match whole words only.
+- Rating deviation grows for inactive weeks; Glicko-2 guarded against
+  extreme gaps. Radio groups use arrow keys, nav marks the current page.
 
 ### Fixed after the milestone 2 and 3 review
 - Coach no longer calls a recapture a material win, counts material

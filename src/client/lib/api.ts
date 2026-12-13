@@ -44,13 +44,20 @@ function toMe(user: { id: string; username: string }, ratings: RatingOut[]): Me 
 }
 
 let loaded: Promise<void> | null = null;
-/** Fetch the signed-in user once per page load. */
+/** Bumped by every load and logout, so an older answer can't overwrite a newer one. */
+let generation = 0;
+
+/** Fetch the signed-in user (once per page load unless forced). */
 export function loadMe(force = false): Promise<void> {
   if (loaded && !force) return loaded;
-  loaded = api<{ user: { id: string; username: string } | null; ratings?: RatingOut[] }>("/api/me")
-    .then((r) => setMe(r.user ? toMe(r.user, r.ratings ?? []) : null))
-    .catch(() => {});
-  return loaded;
+  const gen = ++generation;
+  const p = api<{ user: { id: string; username: string } | null; ratings?: RatingOut[] }>("/api/me").then((r) => {
+    if (gen === generation) setMe(r.user ? toMe(r.user, r.ratings ?? []) : null);
+  });
+  loaded = p.catch(() => {
+    if (gen === generation) loaded = null; // try again next time
+  });
+  return force ? p : loaded;
 }
 
 export async function signup(username: string, password: string) {
@@ -61,8 +68,10 @@ export async function login(username: string, password: string) {
   await api("/api/auth/login", { body: { username, password } });
   await loadMe(true);
 }
+/** Throws if the server couldn't end the session, so the page can say so. */
 export async function logout() {
-  await api("/api/auth/logout", { body: {} }).catch(() => {});
+  generation++;
+  await api("/api/auth/logout", { body: {} });
   setMe(null);
 }
 

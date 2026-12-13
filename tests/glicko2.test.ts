@@ -34,3 +34,14 @@ describe("Glicko-2", () => {
     expect(decay({ rating: 1500, rd: 70, vol: 0.06 }, 100).rd).toBeGreaterThan(70);
   });
 });
+
+describe("numerical safety", () => {
+  it("stays finite for an absurd rating gap", () => {
+    const r = rateGame({ rating: 3500, rd: 45, vol: 0.06 }, { rating: 100, rd: 45, vol: 0.06 }, 0);
+    for (const v of [r.white.rating, r.white.rd, r.white.vol, r.black.rating, r.black.rd, r.black.vol]) expect(Number.isFinite(v)).toBe(true);
+  });
+  it("deviation grows while inactive, capped at the starting value", () => {
+    expect(decay({ rating: 1700, rd: 60, vol: 0.06 }, 52).rd).toBeGreaterThan(60);
+    expect(decay({ ...DEFAULT_GLICKO }, 1000).rd).toBeLessThanOrEqual(350);
+  });
+});

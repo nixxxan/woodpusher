@@ -6,15 +6,15 @@
 // abuse; it is a first line, with block and report behind it.
 
 // Stored lightly obfuscated (reversed) so the source isn't a wall of slurs.
-const REVERSED = [
-  "kcuf", "tnuc", "tihs", "hctib", "dratsab", "elohssa", "kcid", "ssip", "tuls", "erohw",
-  "reggin", "aggin", "toggaf", "gaf", "knohc", "kips", "kcips", "ekyk", "decrateR", "dratrer",
-  "nnarnat", "ynnarnat", "ressakcuf", "kcuferehtom", "ecnuod", "tcnuc", "eiddart",
-  "flesruoyllik", "sneh", "hsiwe",
-].map((w) => [...w].reverse().join("").toLowerCase());
+const unreverse = (w: string) => [...w].reverse().join("");
+// Matched anywhere inside a word.
+const SUBSTRING = [
+  "kcuf", "tnuc", "tihs", "hctib", "dratsab", "elohssa", "tuls", "erohw", "reggin", "aggin", "toggaf", "ekik", "ynnart", "rekcufrehtom", "ehcuod", "flesruoyllik", "kcabtew",
+].map(unreverse);
+// Matched only as a whole word: each is also part of innocent words
+// (Dickens, chinking, flame retardant, Spica...).
+const WHOLE = ["gaf", "cips", "syk", "eoh", "kcid", "knihc", "drater", "dedrater"].map(unreverse);
 
-// Whole-word only (these are substrings of innocent words).
-const WHOLE_WORD = new Set(["fag", "spic", "kys", "hoe"]);
 // Phrases matched across spaces.
 const PHRASES = ["kill yourself", "killyourself", "kys"];
 
@@ -31,10 +31,11 @@ export function normalise(s: string): string {
   return out;
 }
 
-const WORDS = [...new Set(REVERSED)].filter((w) => w.length > 2);
+const WORDS = SUBSTRING.map(normalise);
+const WHOLE_WORD = new Set(WHOLE.map(normalise));
 
 // Innocent words that contain a listed word (the "Scunthorpe problem").
-const ALLOW = ["scunthorpe", "penistone", "cockburn", "dickens", "hancock", "shitake", "shiitake", "cumbria", "sussex", "essex", "middlesex", "therapist", "grape", "pissaro"];
+const ALLOW = ["scunthorpe", "penistone", "cockburn", "dickens", "hancock", "shitake", "shiitake", "cumbria", "sussex", "essex", "middlesex", "therapist", "grape", "pissaro", "shitake", "dickson", "dickinson", "benedick"];
 
 function stripAllowed(n: string): string {
   for (const a of ALLOW) n = n.split(normalise(a)).join("");
@@ -45,14 +46,17 @@ function badIn(word: string): boolean {
   const n = stripAllowed(normalise(word).replace(/[^a-z]/g, ""));
   if (!n) return false;
   if (WHOLE_WORD.has(n)) return true;
-  return WORDS.some((w) => !WHOLE_WORD.has(w) && n.includes(normalise(w)));
+  return WORDS.some((w) => n.includes(w));
 }
 
 /** True if a username contains anything on the list (anywhere, any separators). */
 export function isOffensiveName(name: string): boolean {
-  const joined = stripAllowed(normalise(name).replace(/[^a-z]/g, ""));
+  // Each part between separators is checked whole; the joined name for substrings.
+  const parts = normalise(name).split(/[^a-z]+/).filter(Boolean);
+  if (parts.some((p) => WHOLE_WORD.has(p))) return true;
+  const joined = stripAllowed(parts.join(""));
   if (WHOLE_WORD.has(joined)) return true;
-  return WORDS.some((w) => !WHOLE_WORD.has(w) && joined.includes(normalise(w)));
+  return WORDS.some((w) => joined.includes(w));
 }
 
 /** Mask offensive words in a chat message. Returns the text and whether anything was masked. */
@@ -60,9 +64,9 @@ export function filterChat(text: string): { text: string; masked: boolean } {
   let masked = false;
   // Join letters spelled out one at a time ("k y s" -> "kys").
   const norm = normalise(text)
-    .replace(/[^a-z ]/g, " ")
-    .replace(/\b(?:[a-z] ){2,}[a-z]\b/g, (m) => m.replace(/ /g, ""))
-    .replace(/\s+/g, " ");
+    .replace(/[^a-z]/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/\b(?:[a-z] ){2,}[a-z]\b/g, (m) => m.replace(/ /g, ""));
   const tokens = norm.split(" ");
   if (PHRASES.some((p) => (p.includes(" ") || p.length > 4 ? norm.includes(normalise(p)) : tokens.includes(p)))) {
     return { text: "[removed]", masked: true };

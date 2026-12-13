@@ -44,7 +44,8 @@ export function rate(player: Glicko, results: Result[]): Glicko {
   for (const r of results) {
     const muj = (r.opponent.rating - 1500) / SCALE;
     const phij = r.opponent.rd / SCALE;
-    const e = E(mu, muj, phij);
+    // Clamp so an extreme mismatch can't make the variance infinite.
+    const e = Math.min(1 - 1e-9, Math.max(1e-9, E(mu, muj, phij)));
     const gj = g(phij);
     vInv += gj * gj * e * (1 - e);
     deltaSum += gj * (r.score - e);
@@ -71,6 +72,7 @@ export function rate(player: Glicko, results: Result[]): Glicko {
   let fB = f(B);
   let guard = 0;
   while (Math.abs(B - A) > EPS && guard++ < 200) {
+    if (fB === fA) break;
     const C = A + ((A - B) * fA) / (fB - fA);
     const fC = f(C);
     if (fC * fB <= 0) {
@@ -112,6 +114,9 @@ export function isProvisional(r: Glicko): boolean {
  * Grow RD for time spent inactive. `periods` is the number of rating
  * periods (we use days) since the last game.
  */
+/** One rating period, for RD growth while a player is inactive. */
+export const PERIOD_MS = 7 * 864e5;
+
 export function decay(r: Glicko, periods: number): Glicko {
   if (periods <= 0) return r;
   const phi = r.rd / SCALE;

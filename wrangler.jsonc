@@ -13,5 +13,12 @@
   "d1_databases": [
     { "binding": "DB", "database_name": "woodpusher", "database_id": "fef20b92-c44e-4a55-8139-ac969c3da64c", "migrations_dir": "migrations" }
   ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "GAME_ROOM", "class_name": "GameRoom" },
+      { "name": "LOBBY", "class_name": "Lobby" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GameRoom", "Lobby"] }],
   "observability": { "enabled": true }
 }
