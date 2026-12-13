@@ -80,7 +80,7 @@ describe("coach", () => {
       after: 26,
     });
     expect(text).toContain("dxe5");
-    expect(text).toContain("Black wins a piece");
+    expect(text).toContain("Black wins a piece for a pawn");
     expect(text).toContain("54% to 26%");
     expect(text).toContain("Stockfish preferred 3. d4");
   });
@@ -128,6 +128,52 @@ describe("coach", () => {
       after: 53,
     });
     expect(text).toMatch(/^Best move/);
+  });
+  it("does not call a recapture a material win", () => {
+    // 1.e4 d5 2.exd5: Black recaptures 2...Qxd5, which is Stockfish's move.
+    const fen = "rnbqkbnr/ppp1pppp/8/3P4/8/8/PPPP1PPP/RNBQKBNR b KQkq - 0 2";
+    const text = coachComment({
+      fen, mover: "black", played: { uci: "d8d5", san: "Qxd5" },
+      bestPv: ["d8d5", "b1c3"], bestScore: { cp: -30 },
+      replyPv: ["b1c3", "d5a5"], replyScore: { cp: 30 },
+      label: "best", before: 47, after: 47,
+    });
+    expect(text).toBe("Best move. Stockfish would have played it too.");
+  });
+  it("credits the engine's line only beyond what the game move got", () => {
+    // Black's knight on c6 was just taken by a bishop; bxc6 and dxc6 both recapture.
+    const fen = "r1bqkbnr/pppp1ppp/2B5/4p3/4P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 0 4";
+    const text = coachComment({
+      fen, mover: "black", played: { uci: "b7c6", san: "bxc6" },
+      bestPv: ["d7c6", "e1g1"], bestScore: { cp: -40 },
+      replyPv: ["e1g1", "d7d6"], replyScore: { cp: 120 },
+      label: "inaccuracy", before: 46, after: 39,
+    });
+    expect(text).not.toContain("wins a piece");
+    expect(text).not.toContain("better in material");
+  });
+  it("never claims Stockfish agreed when it chose another move", () => {
+    const text = coachComment({
+      fen: START_FEN, mover: "white", played: { uci: "d2d4", san: "d4" },
+      bestPv: ["e2e4", "e7e5"], bestScore: { cp: 30 },
+      replyPv: ["d7d5"], replyScore: { cp: -29 },
+      label: "best", before: 53, after: 53,
+    });
+    expect(text).not.toContain("would have played it too");
+    expect(text).toContain("1. e4");
+  });
+  it("labels a lost mate and an allowed mate like Lichess", () => {
+    expect(labelMove({ before: 100, after: 98, isBest: false, legalMoves: 20, bestScore: { mate: 1 }, replyScore: { cp: -1500 } })).toBe("inaccuracy");
+    expect(labelMove({ before: 100, after: 90, isBest: false, legalMoves: 20, bestScore: { mate: 2 }, replyScore: { cp: -300 } })).toBe("blunder");
+    expect(labelMove({ before: 3, after: 0, isBest: false, legalMoves: 20, bestScore: { cp: -1200 }, replyScore: { mate: 2 } })).toBe("inaccuracy");
+    expect(labelMove({ before: 50, after: 0, isBest: false, legalMoves: 20, bestScore: { cp: 0 }, replyScore: { mate: 1 } })).toBe("blunder");
+    // Already being mated: no extra penalty.
+    expect(labelMove({ before: 0, after: 0, isBest: false, legalMoves: 20, bestScore: { mate: -3 }, replyScore: { mate: 2 } })).toBe("best");
+  });
+  it("counts accuracy from the side that moves first", () => {
+    const w = [50, 50, 20, 20, 20];
+    // Black to move first: ply 1 (50 -> 50) is Black's, ply 2 (50 -> 20) is White's drop.
+    expect(gameAccuracy(w, "white", "black")!).toBeLessThan(gameAccuracy(w, "black", "black")!);
   });
   it("summarises a side's errors", () => {
     expect(reviewSummary("white", [{ label: "blunder", mover: "white" }, { label: "inaccuracy", mover: "white" }, { label: "mistake", mover: "black" }], 71.4)).toBe(

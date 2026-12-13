@@ -56,7 +56,7 @@ screenshots with a written critique, a deploy, and a read-only review by
 ## Milestone 4 — Accounts
 - Sign up / log in (PBKDF2 hashed passwords, HttpOnly session cookie).
 - Profiles, game history with PGN, Glicko-2 ratings per time control
-  (bullet, blitz, rapid, classical).
+  (bullet, blitz, rapid, classical, untimed).
 
 ## Milestone 5 — Online
 - Matchmaking queue per time control (Durable Object).
@@ -74,5 +74,29 @@ screenshots with a written critique, a deploy, and a read-only review by
 - Friends, leaderboards, clubs, arena tournaments, settings.
 
 ## Status
+| Milestone | State |
+|---|---|
+| 1 Play | Done, deployed, reviewed by agy; findings fixed. |
+| 2 Bots | Done, deployed. 1,000 rating games in RATINGS.md. Reviewed by agy; findings fixed (see below). |
+| 3 Coach and analysis | Done, deployed. Reviewed with milestone 2. |
+| 4 Accounts | Done: signup/login, profiles, game history, Glicko-2 per time control (ratings move only in rated online games, milestone 5). |
+| 5 Online | Next. |
+| 6 More | Not started. |
+
+### Fixed after the milestone 2 and 3 review
+- Coach no longer calls a recapture a material win, counts material
+  from before the move, words trades ("a piece for a pawn"), and only
+  says "Stockfish would have played it too" when it would have.
+- Lost and allowed mates are labelled the way Lichess does.
+- Rating intervals use the full covariance (they roughly doubled), the
+  fit has a weak prior, and RATINGS.md's prose is computed from the games.
+- Engine queue: stop before "go", dropped searches settle, worker crashes
+  fail fast, aspiration-bound lines ignored, faster mates always win.
+- Review and live coach pass the game's moves to Stockfish (repetitions),
+  accuracy follows the side that moved first, review cache is capped.
+- Chat: no bot promotion lines for your promotions, take-back lines used,
+  cross-game repeats go to the line said longest ago.
+- Estimate labels everywhere a ~rating appears; dialog focus handling.
+
 See the bottom of README.md for the honest list of what is weak or
 unfinished.

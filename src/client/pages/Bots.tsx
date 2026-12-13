@@ -1,4 +1,4 @@
-import { useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { BOTS, ratingLabel, isEstimate, type Bot } from "../../shared/bots";
 import { Avatar } from "../components/Avatar";
 import { TIME_CONTROLS, tcLabel, tcParam } from "../lib/timecontrols";
@@ -21,6 +21,32 @@ export function Bots() {
   const [sel, setSel] = useState<Bot | null>(null);
   const [tc, setTc] = useState<TimeControl | null>(prefs().botTc);
   const [color, setColor] = useState(prefs().botColor);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  // Dialog focus: move in on open, keep it inside, give it back on close.
+  useEffect(() => {
+    if (!sel) return;
+    const opener = document.activeElement as HTMLElement | null;
+    sheetRef.current?.querySelector<HTMLElement>(".btn")?.focus();
+    return () => opener?.focus?.();
+  }, [sel?.id]);
+  function sheetKeys(e: KeyboardEvent) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setSel(null);
+      return;
+    }
+    if (e.key !== "Tab" || !sheetRef.current) return;
+    const items = [...sheetRef.current.querySelectorAll<HTMLElement>("button, a[href]")].filter((el) => !(el as HTMLButtonElement).disabled);
+    if (!items.length) return;
+    const first = items[0], last = items[items.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
   const bands = [
     { name: "Just starting", test: (e: number) => e < 800 },
     { name: "Casual", test: (e: number) => e >= 800 && e < 1400 },
@@ -42,7 +68,7 @@ export function Bots() {
           <div class="bot-grid">
             {BOTS.filter((b) => band.test(b.elo)).map((b) => (
               <button class={"bot-card" + (sel?.id === b.id ? " on" : "")} onClick={() => setSel(b)}>
-                <Avatar spec={b.avatar} size={72} title={b.name} />
+                <Avatar spec={b.avatar} size={72} />
                 <span class="bot-card-text">
                   <span class="bot-name">{b.name}</span>
                   <span class="bot-elo">{ratingLabel(b.elo)}{isEstimate(b.elo) && <span class="est">estimate</span>}</span>
@@ -55,24 +81,24 @@ export function Bots() {
       ))}
       {sel && (
         <div class="sheet-backdrop" onClick={() => setSel(null)}>
-          <div class="sheet" role="dialog" aria-modal="true" aria-label={`Play ${sel.name}`} onClick={(e) => e.stopPropagation()}>
+          <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" ref={sheetRef} onKeyDown={sheetKeys} onClick={(e) => e.stopPropagation()}>
             <div class="sheet-head">
-              <Avatar spec={sel.avatar} size={84} title={sel.name} />
+              <Avatar spec={sel.avatar} size={84} />
               <div>
-                <h2>{sel.name} <span class="muted">{ratingLabel(sel.elo)}</span></h2>
+                <h2 id="sheet-title">{sel.name} <span class="muted">{ratingLabel(sel.elo)}</span>{isEstimate(sel.elo) && <span class="est">estimate</span>}</h2>
                 <p class="bot-bio">{sel.bio}</p>
               </div>
             </div>
-            <div class="kicker">Clock</div>
-            <div class="chip-row">
+            <div class="kicker" id="sheet-clock">Clock</div>
+            <div class="chip-row" role="group" aria-labelledby="sheet-clock">
               {[null, ...TIME_CONTROLS].map((t) => (
-                <button class={"chip" + (sameTc(t, tc) ? " on" : "")} onClick={() => setTc(t)}>{t ? tcLabel(t) : "None"}</button>
+                <button aria-pressed={sameTc(t, tc)} class={"chip" + (sameTc(t, tc) ? " on" : "")} onClick={() => setTc(t)}>{t ? tcLabel(t) : "None"}</button>
               ))}
             </div>
-            <div class="kicker">You play</div>
-            <div class="seg">
+            <div class="kicker" id="sheet-side">You play</div>
+            <div class="seg" role="group" aria-labelledby="sheet-side">
               {(["white", "random", "black"] as const).map((c) => (
-                <button class={color === c ? "on" : ""} onClick={() => setColor(c)}>{c[0].toUpperCase() + c.slice(1)}</button>
+                <button aria-pressed={color === c} class={color === c ? "on" : ""} onClick={() => setColor(c)}>{c[0].toUpperCase() + c.slice(1)}</button>
               ))}
             </div>
             <div class="sheet-actions">

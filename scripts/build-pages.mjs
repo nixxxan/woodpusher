@@ -15,6 +15,14 @@ export default {
       const target = new URL(url.pathname + url.search, API);
       const headers = new Headers(req.headers);
       headers.set("X-Forwarded-Host", url.host);
+      // Pass the visitor's IP to the API, proven by a shared secret, so
+      // per-IP limits don't lump every pages.dev visitor together.
+      headers.delete("X-WP-Proxy");
+      headers.delete("X-WP-Client-IP");
+      if (env.PROXY_SECRET) {
+        headers.set("X-WP-Proxy", env.PROXY_SECRET);
+        headers.set("X-WP-Client-IP", req.headers.get("CF-Connecting-IP") ?? "");
+      }
       return fetch(new Request(target, { method: req.method, headers, body: req.body, redirect: "manual" }));
     }
     return env.ASSETS.fetch(req);

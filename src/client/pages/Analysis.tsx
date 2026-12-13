@@ -1,14 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useMemo, useState } from "preact/hooks";
 import { Chess } from "chess.js";
 import type { DrawShape } from "chessground/draw";
 import { Board } from "../components/Board";
 import { MoveList, NavButtons, Icon, type MoveRow } from "../components/GameParts";
 import { EvalBar, EvalGraph, formatScore } from "../components/EvalParts";
 import { localGames, type LocalGame } from "../lib/history";
+import { stockfish } from "../engine/engines";
 import { runReview, fensOf, type PositionInfo, type Review } from "../lib/reviewrun";
 import { LABEL_GLYPH, LABEL_TEXT, reviewSummary, numberedLine, sanLine, type Label } from "../../shared/review";
 import { START_FEN, parseUci } from "../../shared/game";
 import { navigate } from "../lib/router";
+import { api, ApiError } from "../lib/api";
+import { useMe } from "../lib/me";
 
 interface Source {
   id: string | null;
@@ -65,19 +68,68 @@ function fromPgn(text: string): Source | null {
   };
 }
 
+interface ServerGame {
+  id: string;
+  kind: string;
+  white: { name: string };
+  black: { name: string };
+  result: string;
+  startFen: string;
+  moves: string;
+}
+
+function fromServer(g: ServerGame, me: string | null): Source {
+  const you = me && g.black.name.toLowerCase() === me.toLowerCase() ? "black" : "white";
+  const youKnown = !!me && g.kind !== "local" && [g.white.name, g.black.name].some((n) => n.toLowerCase() === me.toLowerCase());
+  return {
+    id: "srv-" + g.id,
+    title: `${g.white.name} vs ${g.black.name}`,
+    startFen: g.startFen,
+    ucis: g.moves ? g.moves.split(" ") : [],
+    you,
+    youKnown,
+    white: g.white.name,
+    black: g.black.name,
+    result: g.result,
+  };
+}
+
 export function Analysis({ query }: { query: URLSearchParams }) {
   const local = query.get("local");
+  const gameId = query.get("game");
+  const me = useMe();
   const [pasted, setPasted] = useState<Source | null>(null);
+  // A link to another game replaces a pasted one.
+  useEffect(() => setPasted(null), [local, gameId]);
+  const [server, setServer] = useState<{ id: string; src: Source | null; error?: string } | null>(null);
+  useEffect(() => {
+    if (!gameId) return;
+    api<{ game: ServerGame }>(`/api/games/${encodeURIComponent(gameId)}`)
+      .then((r) => setServer({ id: gameId, src: fromServer(r.game, me?.username ?? null) }))
+      .catch((e) => setServer({ id: gameId, src: null, error: e instanceof ApiError ? e.message : "Couldn't load that game." }));
+  }, [gameId, me?.username]);
   const source = useMemo<Source | null>(() => {
     if (pasted) return pasted;
+    if (gameId) return server?.id === gameId ? server.src : null;
     const games = localGames();
     if (local === "last") return games[0] ? fromLocal(games[0]) : null;
     const g = local ? games.find((x) => x.id === local) : null;
     return g ? fromLocal(g) : null;
-  }, [local, pasted]);
+  }, [local, pasted, gameId, server]);
 
+  if (gameId && !pasted && !server) return <p class="muted">Loading game…</p>;
+  if (gameId && !pasted && server?.error) return <div class="empty-state"><h1>{server.error}</h1><p><a href="/analysis">Analyse another game</a></p></div>;
   if (!source) return <AnalysisPicker onPaste={setPasted} />;
-  return <AnalysisBoard key={source.id ?? source.ucis.join("")} source={source} />;
+  return (
+    <AnalysisBoard
+      key={source.id ?? source.ucis.join("")}
+      source={source}
+      onClose={() => {
+        setPasted(null);
+        navigate("/analysis");
+      }}
+    />
+  );
 }
 
 function AnalysisPicker({ onPaste }: { onPaste: (s: Source) => void }) {
@@ -91,7 +143,7 @@ function AnalysisPicker({ onPaste }: { onPaste: (s: Source) => void }) {
       <div class="panel pad">
         <label class="field-label" for="pgn">Paste PGN</label>
         <textarea id="pgn" class="pgn-box" rows={5} value={text} onInput={(e) => setText((e.target as HTMLTextAreaElement).value)} placeholder="1. e4 e5 2. Nf3 Nc6 …" />
-        {err && <p class="form-error">{err}</p>}
+        {err && <p class="form-error" role="alert">{err}</p>}
         <button
           class="btn"
           onClick={() => {
@@ -132,7 +184,7 @@ function resultClass(g: LocalGame): string {
 
 const MARK_LABELS: Label[] = ["inaccuracy", "mistake", "blunder"];
 
-function AnalysisBoard({ source }: { source: Source }) {
+function AnalysisBoard({ source, onClose }: { source: Source; onClose: () => void }) {
   const { fens, sans } = useMemo(() => fensOf(source.startFen, source.ucis), [source]);
   const total = sans.length;
   const [ply, setPly] = useState(total);
@@ -141,10 +193,11 @@ function AnalysisBoard({ source }: { source: Source }) {
   const [review, setReview] = useState<Review | null>(null);
   const [progress, setProgress] = useState(0);
   const [showBest, setShowBest] = useState(true);
-  const cancelled = useRef(false);
-
   useEffect(() => {
-    cancelled.current = false;
+    let cancelled = false;
+    setReview(null);
+    setPositions([]);
+    setProgress(0);
     void runReview(
       source.id,
       source.startFen,
@@ -153,16 +206,19 @@ function AnalysisBoard({ source }: { source: Source }) {
         setProgress(done / all);
         setPositions([...pos]);
       },
-      () => cancelled.current,
+      () => cancelled,
     ).then((r) => {
-      if (r && !cancelled.current) {
+      if (r && !cancelled) {
         setReview(r);
         setPositions(r.positions);
         setProgress(1);
       }
     });
     return () => {
-      cancelled.current = true;
+      cancelled = true;
+      // Free the shared engine for whatever comes next.
+      stockfish.clear();
+      stockfish.stop();
     };
   }, [source]);
 
@@ -195,7 +251,7 @@ function AnalysisBoard({ source }: { source: Source }) {
     const b = parseUci(pos.pv[0]);
     shapes.push({ orig: b.from as any, dest: b.to as any, brush: "blue" });
   }
-  if (mv && MARK_LABELS.includes(mv.label) && positions[ply - 1]?.pv[0]) {
+  if (showBest && mv && MARK_LABELS.includes(mv.label) && positions[ply - 1]?.pv[0]) {
     const b = parseUci(positions[ply - 1].pv[0]);
     shapes.push({ orig: b.from as any, dest: b.to as any, brush: "green" });
   }
@@ -222,7 +278,7 @@ function AnalysisBoard({ source }: { source: Source }) {
         </div>
       </div>
       <aside class="analysis-side">
-        <section class="panel coach-panel" aria-live="polite">
+        <section class="panel coach-panel" aria-label="Coach">
           <div class="coach-head">
             <span class="coach-mark" aria-hidden="true"><Icon name="coach" /></span>
             <div>
@@ -232,8 +288,12 @@ function AnalysisBoard({ source }: { source: Source }) {
               </div>
             </div>
           </div>
-          {progress < 1 && <div class="progress"><div style={{ width: `${progress * 100}%` }} /></div>}
-          <div class="coach-body">
+          {progress < 1 && (
+            <div class="progress" role="progressbar" aria-label="Review progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)}>
+              <div style={{ width: `${progress * 100}%` }} />
+            </div>
+          )}
+          <div class="coach-body" aria-live="polite">
             {ply === 0 ? (
               <p>Starting position. Use the arrows, the move list or the graph to step through the game.</p>
             ) : mv ? (
@@ -277,7 +337,7 @@ function AnalysisBoard({ source }: { source: Source }) {
               <input type="checkbox" checked={showBest} onChange={(e) => setShowBest((e.target as HTMLInputElement).checked)} />
               Show best move arrow
             </label>
-            <button class="btn-quiet" onClick={() => navigate("/analysis")}>Other games</button>
+            <button class="btn-quiet" onClick={onClose}>Other games</button>
           </div>
         </section>
       </aside>

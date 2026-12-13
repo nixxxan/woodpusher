@@ -25,6 +25,15 @@ if (typeof window !== "undefined") {
   });
 }
 
+/** The path with escapes like %40 undone, so "/@/name" matches either way. */
+function currentPath(): string {
+  try {
+    return location.pathname.split("/").map((seg) => decodeURIComponent(seg)).join("/");
+  } catch {
+    return location.pathname;
+  }
+}
+
 export function useLocation(): { path: string; query: URLSearchParams } {
   const [, set] = useState(0);
   useEffect(() => {
@@ -32,7 +41,7 @@ export function useLocation(): { path: string; query: URLSearchParams } {
     listeners.add(l);
     return () => listeners.delete(l);
   }, []);
-  return { path: location.pathname, query: new URLSearchParams(location.search) };
+  return { path: currentPath(), query: new URLSearchParams(location.search) };
 }
 
 /** Match "/game/:id" style patterns. */

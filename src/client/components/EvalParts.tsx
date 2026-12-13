@@ -10,6 +10,7 @@ export function formatScore(s: Score | undefined, whiteToMove: boolean): string 
     return m > 0 ? `M${m}` : `−M${-m}`;
   }
   const cp = (s.cp ?? 0) * sign;
+  if (Math.abs(cp) < 5) return "0.0"; // never "+0.0" or "−0.0"
   const v = (cp / 100).toFixed(1);
   return cp > 0 ? `+${v}` : cp < 0 ? `−${v.slice(1)}` : "0.0";
 }
@@ -55,7 +56,7 @@ export function EvalGraph({
     onSelect(Math.max(0, Math.min(total, i)));
   }
   return (
-    <svg class="evalgraph" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" onClick={pick} role="img" aria-label="Evaluation graph; click to jump to a move">
+    <svg class="evalgraph" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" onClick={pick} aria-hidden="true">
       <rect x="0" y="0" width={W} height={H} class="eg-black" />
       {area && <path d={area} class="eg-white" />}
       <line x1="0" x2={W} y1={H / 2} y2={H / 2} class="eg-mid" />

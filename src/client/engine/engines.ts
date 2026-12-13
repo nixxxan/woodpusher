@@ -30,6 +30,7 @@ class MaiaClient {
       }
       if (d.type === "ready") {
         this.ready = true;
+        this.error = null;
         this.progress = 1;
         this.emit();
         return;
@@ -45,7 +46,24 @@ class MaiaClient {
       if (d.type === "error") p.reject(new Error(d.message));
       else p.resolve(d);
     };
+    // A worker that fails to start or crashes would otherwise leave every
+    // caller waiting forever.
+    this.worker.onerror = (e) => {
+      e.preventDefault?.();
+      this.fail(e.message || "The bot engine crashed.");
+    };
+    this.worker.onmessageerror = () => this.fail("The bot engine sent an unreadable message.");
     return this.worker;
+  }
+
+  private fail(message: string) {
+    this.error = message;
+    for (const p of this.pending.values()) p.reject(new Error(message));
+    this.pending.clear();
+    this.worker?.terminate();
+    this.worker = null;
+    this.ready = false;
+    this.emit();
   }
 
   subscribe(fn: () => void) {
@@ -57,6 +75,7 @@ class MaiaClient {
   }
 
   private call(msg: object): Promise<any> {
+    if (!this.worker) this.error = null; // a fresh attempt
     const w = this.ensure();
     const id = ++this.seq;
     return new Promise((resolve, reject) => {
@@ -95,6 +114,10 @@ class StockfishClient {
       const data = typeof e.data === "string" ? e.data : String(e.data);
       for (const line of data.split("\n")) if (line) handler?.(line);
     };
+    w.onerror = (e) => {
+      e.preventDefault?.();
+      this.crashed(String(e.message || "Stockfish crashed."));
+    };
     this.engine = new UciEngine(
       { send: (c) => w.postMessage(c), onLine: (cb) => (handler = cb) },
       ["setoption name Hash value 32", "setoption name UCI_AnalyseMode value true"],
@@ -103,7 +126,31 @@ class StockfishClient {
   }
 
   search(fen: string, moves: string[], o: SearchOptions): Promise<SearchResult> {
-    return this.get().search(fen, moves, o);
+    const engine = this.get();
+    return new Promise((resolve, reject) => {
+      this.rejecters.add(reject);
+      engine.search(fen, moves, o).then(
+        (r) => {
+          this.rejecters.delete(reject);
+          resolve(r);
+        },
+        (e) => {
+          this.rejecters.delete(reject);
+          reject(e);
+        },
+      );
+    });
+  }
+
+  private rejecters = new Set<(e: Error) => void>();
+  /** The worker died: fail everything waiting and start fresh next time. */
+  private crashed(message: string) {
+    const err = new Error(message);
+    for (const r of this.rejecters) r(err);
+    this.rejecters.clear();
+    this.worker?.terminate();
+    this.worker = null;
+    this.engine = null;
   }
 
   stop() {

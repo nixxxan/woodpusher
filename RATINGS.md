@@ -10,24 +10,24 @@ Ratings were fitted by maximum likelihood and anchored so the bots inside Maia's
 
 | Bot | Listed | Measured | ±95% | Games | Score |
 |---|---:|---:|---:|---:|---:|
-| Pip | ~250 (estimate) | 478 | 108 | 60 | 23% |
-| Walt | ~400 (estimate) | 631 | 85 | 100 | 38% |
-| Inés | ~550 (estimate) | 882 | 81 | 120 | 53% |
-| Bruno | 700 | 1058 | 75 | 120 | 52% |
-| Mei | 850 | 1240 | 70 | 120 | 59% |
-| Dmitri | 1000 | 1282 | 67 | 120 | 48% |
-| Tamsin | 1150 | 1406 | 65 | 120 | 55% |
-| Rafael | 1300 | 1438 | 65 | 120 | 48% |
-| Agnes | 1450 | 1512 | 66 | 120 | 47% |
-| Kofi | 1600 | 1599 | 68 | 120 | 45% |
-| Sister Margarethe | 1750 | 1765 | 68 | 120 | 57% |
-| Viktor | 1900 | 1835 | 65 | 120 | 54% |
-| Leila | 2050 | 1878 | 64 | 120 | 50% |
-| The Colonel | 2200 | 1937 | 63 | 120 | 51% |
-| Hana | 2400 | 1977 | 66 | 120 | 46% |
-| Oskar | 2600 | 2024 | 73 | 120 | 37% |
-| Mira | ~2800 (estimate) | 2268 | 89 | 100 | 56% |
-| The Archivist | ~3000 (estimate) | 2550 | 135 | 60 | 88% |
+| Pip | ~250 (estimate) | 461 | 214 | 60 | 23% |
+| Walt | ~400 (estimate) | 615 | 194 | 100 | 38% |
+| Inés | ~550 (estimate) | 867 | 167 | 120 | 53% |
+| Bruno | 700 | 1044 | 141 | 120 | 52% |
+| Mei | 850 | 1228 | 121 | 120 | 59% |
+| Dmitri | 1000 | 1271 | 108 | 120 | 48% |
+| Tamsin | 1150 | 1398 | 95 | 120 | 55% |
+| Rafael | 1300 | 1432 | 87 | 120 | 48% |
+| Agnes | 1450 | 1508 | 82 | 120 | 47% |
+| Kofi | 1600 | 1599 | 79 | 120 | 45% |
+| Sister Margarethe | 1750 | 1768 | 82 | 120 | 57% |
+| Viktor | 1900 | 1840 | 88 | 120 | 54% |
+| Leila | 2050 | 1886 | 96 | 120 | 50% |
+| The Colonel | 2200 | 1948 | 106 | 120 | 51% |
+| Hana | 2400 | 1989 | 119 | 120 | 46% |
+| Oskar | 2600 | 2038 | 133 | 120 | 37% |
+| Mira | ~2800 (estimate) | 2284 | 164 | 100 | 56% |
+| The Archivist | ~3000 (estimate) | 2568 | 206 | 60 | 88% |
 
 ## Head to head
 
@@ -83,19 +83,19 @@ The first full run (1,000 games, same schedule) showed three problems, and the b
 
 1. **Below 600 the bots were too weak for their labels.** With temperatures of 1.25, 1.75 and 2.25, Inés scored 16% against Bruno (30% expected). Temperatures were refitted from the measured curve to 1.09 (Inés), 1.45 (Walt) and 2.0 (Pip).
 2. **Mira was far too strong.** In the first design she let Stockfish pick among Maia's top 4 moves at depth 8, and scored 38-0-2 against Oskar (Maia 2600). She now plays sharpened Maia-2600 (temperature 0.5), with no engine at all.
-3. **The Archivist needed a real step above Mira.** Sharpening further (temperature 0.2) only drew level with Mira (50%), so The Archivist now lets Stockfish choose between Maia's top 2 moves at depth 4.
+3. **The Archivist needed a real step above Mira.** In an intermediate run (its games were not kept), sharpening further to temperature 0.2 only drew level with the new Mira, so The Archivist now lets Stockfish choose between Maia's top 2 moves at depth 4.
 
-Only the games of the changed bots were replayed; every other game is from the first run.
+Only the games of the changed bots were replayed; every other game is from the first run. Every game, with its moves, is in `data/ratings/games.jsonl` (and the first run in `data/ratings/first-run.jsonl`).
 
 ## What the numbers say
 
-- The order of the bots holds: every bot is measured stronger than the one listed below it, within the margins.
-- Maia's levels are **compressed** when Maia plays itself: bots listed 1900 to 2600 are only about 200 measured points apart, and 1000 to 1600 about 300. This is a property of Maia playing Maia, not a bug in the bots; Maia's labels are calibrated on how humans of that rating move, and are kept as listed.
-- Below 600 the gaps roughly match the labels (Pip scores 29% against Walt, 30% expected; Inés 25% against Bruno, 30% expected). Walt is still a little weak against Inés (19%, 30% expected).
-- Mira scores 79% against Oskar (76% expected for +200). The Archivist scores 90% against Oskar and 86% against Mira, which is a little more than +200 over Mira, but inside the margin.
+- The order of the bots holds: every bot is measured stronger than the one listed below it.
+- Measured gaps are smaller than listed ones (Maia playing Maia is "compressed"): bots listed 700 points apart between 1900 and 2600 are measured 198 apart, and between 1000 and 1600 600 listed points become 327. Maia's labels describe how humans of that rating move, so the listed ratings are kept.
+- Around the estimated ratings: Pip scores 29% against Walt (30% expected, 40 games); Walt scores 19% against Inés (30% expected, 40 games); Inés scores 25% against Bruno (30% expected, 40 games); Oskar scores 21% against Mira (24% expected, 40 games); Mira scores 14% against The Archivist (24% expected, 40 games).
+- Pairs at least 15 points off the expected score: Tamsin–Rafael (49% vs 30%), Sister Margarethe–Viktor (46% vs 30%), The Colonel–Hana (45% vs 24%), Hana–Oskar (48% vs 24%), Tamsin–Agnes (30% vs 15%), Sister Margarethe–Leila (33% vs 15%), Viktor–The Colonel (38% vs 15%), Leila–Hana (35% vs 12%), The Colonel–Oskar (38% vs 9%).
 
 ## Caveats
 
 - Bot-versus-bot results measure the bots against each other. They are anchored to Maia's own calibration (Maia was trained on Lichess games, so these are roughly Lichess-scale ratings), not measured against people on this site.
 - Bots below 600 and above 2600 are outside Maia's training range; their listed ratings are estimates and are shown with a "~" on the site.
-- With a few dozen games per pair, intervals are wide. The ± column is the honest size of the uncertainty.
+- With a few dozen games per pair, intervals are wide. The ± column includes the uncertainty of every opponent's rating, not just the bot's own games. Draws are treated as half points, and the score variance is taken from the Elo model, which slightly overstates it when there are many draws.

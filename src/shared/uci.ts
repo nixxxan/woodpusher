@@ -33,6 +33,9 @@ export interface SearchOptions {
 
 export function parseInfo(line: string): PvLine | null {
   if (!line.startsWith("info ") || !line.includes(" pv ")) return null;
+  // Aspiration-window fail-high/low lines carry an inexact score and often a
+  // truncated PV: never let them replace a finished line.
+  if (line.includes(" lowerbound") || line.includes(" upperbound")) return null;
   const tok = line.split(" ");
   const out: PvLine = { multipv: 1, depth: 0, pv: [] };
   for (let i = 1; i < tok.length; i++) {
@@ -52,9 +55,17 @@ export function parseInfo(line: string): PvLine | null {
   return out;
 }
 
+interface Job {
+  run: () => Promise<void>;
+  cancel: () => void;
+}
+
 export class UciEngine {
-  private queue: (() => void)[] = [];
+  private queue: Job[] = [];
   private busy = false;
+  /** true once "go" has been sent for the running job */
+  private searching = false;
+  private stopRequested = false;
   private lineHandler: ((l: string) => void) | null = null;
   private ready: Promise<void>;
   private currentMultipv = 1;
@@ -84,6 +95,14 @@ export class UciEngine {
     return new Promise((resolve) => {
       const run = async () => {
         await this.ready;
+        if (this.stopRequested) {
+          // Stopped before it started: finish at once with nothing.
+          this.stopRequested = false;
+          resolve({ bestmove: null, lines: [] });
+          this.busy = false;
+          this.next();
+          return;
+        }
         const lines = new Map<number, PvLine>();
         const mpv = o.multipv ?? 1;
         if (mpv !== this.currentMultipv) {
@@ -100,6 +119,8 @@ export class UciEngine {
           if (l.startsWith("bestmove")) {
             const bm = l.split(" ")[1];
             this.lineHandler = null;
+            this.searching = false;
+            this.stopRequested = false;
             resolve({ bestmove: bm && bm !== "(none)" ? bm : null, lines: [...lines.values()].sort((a, b) => a.multipv - b.multipv) });
             this.busy = false;
             this.next();
@@ -112,20 +133,26 @@ export class UciEngine {
         if (o.nodes) go += ` nodes ${o.nodes}`;
         if (o.searchmoves?.length) go += ` searchmoves ${o.searchmoves.join(" ")}`;
         this.t.send(go);
+        this.searching = true;
+        if (this.stopRequested) this.t.send("stop");
       };
-      this.queue.push(run);
+      this.queue.push({ run, cancel: () => resolve({ bestmove: null, lines: [] }) });
       this.next();
     });
   }
 
   /** Abort the running search (its promise still resolves with partial lines). */
   stop() {
-    if (this.busy) this.t.send("stop");
+    if (!this.busy) return;
+    if (this.searching) this.t.send("stop");
+    else this.stopRequested = true; // "go" not sent yet: stop as soon as it is
   }
 
-  /** Drop queued (not yet started) searches. */
+  /** Drop queued (not yet started) searches; their promises resolve empty. */
   clearQueue() {
+    const dropped = this.queue;
     this.queue = [];
+    for (const j of dropped) j.cancel();
   }
 
   private next() {
@@ -133,12 +160,16 @@ export class UciEngine {
     const job = this.queue.shift();
     if (!job) return;
     this.busy = true;
-    void job();
+    void job.run();
   }
 }
 
-/** Score of a PV line as centipawns from the side to move (mates mapped large). */
+/**
+ * Score of a PV line as centipawns from the side to move. Mates map to
+ * ±10000, 100 apart per move, so a faster mate always beats a slower one by
+ * more than any tie window used on top of this.
+ */
 export function lineCp(l: PvLine): number {
-  if (l.mate !== undefined) return l.mate > 0 ? 10000 - l.mate * 10 : -10000 - l.mate * 10;
+  if (l.mate !== undefined) return l.mate > 0 ? 10000 - l.mate * 100 : -10000 - l.mate * 100;
   return l.cp ?? 0;
 }

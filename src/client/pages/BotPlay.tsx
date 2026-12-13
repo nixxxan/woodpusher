@@ -59,10 +59,10 @@ function BotPlayInner({ bot, query }: { bot: Bot; query: URLSearchParams }) {
   const botInfo = {
     name: bot.name,
     rating: ratingLabel(bot.elo),
-    avatar: <Avatar spec={bot.avatar} size={38} title={bot.name} />,
-    sub: tcName(tc),
+    avatar: <Avatar spec={bot.avatar} size={38} />,
+    sub: isEstimate(bot.elo) ? `${tcName(tc)} · rating is an estimate` : tcName(tc),
   };
-  const you = { name: "You", sub: coach ? "Playing with the coach" : isEstimate(bot.elo) ? "Bot rating is an estimate" : "Casual game" };
+  const you = { name: "You", sub: coach ? "Playing with the coach" : "Casual game" };
   const loading = !maia.ready && !game.error;
 
   return (
@@ -86,7 +86,7 @@ function BotPlayInner({ bot, query }: { bot: Bot; query: URLSearchParams }) {
         )}
         <button
             class="btn-quiet"
-            disabled={session.plies.length < 1 || session.turn !== color || game.thinking}
+            disabled={!session.plies.some((p) => p.color === color) || session.turn !== color || game.thinking}
             onClick={() => {
               const n = session.turn === color ? 2 : 1;
               session.takeback(Math.min(n, session.plies.length));
@@ -145,13 +145,16 @@ function BotChat({ bot, messages, loading, progress, error }: { bot: Bot; messag
   return (
     <section class="chat panel-flat" aria-label={`Chat with ${bot.name}`}>
       <header class="chat-head">
-        <Avatar spec={bot.avatar} size={44} title={bot.name} />
+        <Avatar spec={bot.avatar} size={44} />
         <div>
-          <div class="chat-name">{bot.name} <span class="muted">{ratingLabel(bot.elo)}</span></div>
+          <div class="chat-name">
+            {bot.name} <span class="muted">{ratingLabel(bot.elo)}</span>
+            {isEstimate(bot.elo) && <span class="est">estimate</span>}
+          </div>
           <div class="chat-tag">{bot.tagline}</div>
         </div>
       </header>
-      {error && <div class="error chat-error">{error}</div>}
+      {error && <div class="error chat-error" role="alert">{error}</div>}
       {loading && (
         <div class="loading-bar" role="progressbar" aria-valuenow={Math.round(progress * 100)} aria-valuemin={0} aria-valuemax={100}>
           <span style={{ width: `${Math.max(4, progress * 100)}%` }} />

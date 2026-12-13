@@ -9,6 +9,11 @@ import { Bots } from "./pages/Bots";
 import { BotPlay } from "./pages/BotPlay";
 import { AboutBots } from "./pages/AboutBots";
 import { Analysis } from "./pages/Analysis";
+import { Auth } from "./pages/Auth";
+import { Profile } from "./pages/Profile";
+import { Settings } from "./pages/Settings";
+import { useMe } from "./lib/me";
+import { loadMe } from "./lib/api";
 
 interface Route {
   path: string;
@@ -24,10 +29,15 @@ export const routes: Route[] = [
   { path: "/about/bots", view: () => <AboutBots />, title: "How the bots work" },
   { path: "/play/bot/:id", view: (p, q) => <BotPlay id={p.id} query={q} />, title: "Bot game", wide: true },
   { path: "/analysis", view: (_p, q) => <Analysis query={q} />, title: "Analysis", wide: true },
+  { path: "/login", view: (_p, q) => <Auth mode="login" query={q} />, title: "Log in" },
+  { path: "/signup", view: (_p, q) => <Auth mode="signup" query={q} />, title: "Create an account" },
+  { path: "/@/:name", view: (p) => <Profile name={p.name} />, title: "Player" },
+  { path: "/settings", view: () => <Settings />, title: "Settings" },
 ];
 
 export function App() {
   const { path, query } = useLocation();
+  useEffect(() => void loadMe(), []);
   let found: { r: Route; params: Record<string, string> } | null = null;
   for (const r of routes) {
     const params = match(r.path, path);
@@ -70,13 +80,21 @@ function Header({ path }: { path: string }) {
         ))}
       </nav>
       <div class="topbar-right">
+        <AccountLink />
         <a href="/settings" class="iconlink" aria-label="Settings"><Icon name="gear" /></a>
       </div>
     </header>
   );
 }
 
+function AccountLink() {
+  const me = useMe();
+  if (me) return <a href={`/@/${me.username}`} class="account-link">{me.username}</a>;
+  return <a href="/login" class="account-link">Log in</a>;
+}
+
 function TabBar({ path }: { path: string }) {
+  const me = useMe();
   return (
     <nav class="tabbar" aria-label="Main">
       {NAV.map((n) => (
@@ -85,7 +103,7 @@ function TabBar({ path }: { path: string }) {
           <span>{n.label}</span>
         </a>
       ))}
-      <a href="/settings" class={path.startsWith("/settings") || path.startsWith("/@") || path === "/login" ? "active" : ""}>
+      <a href={me ? `/@/${me.username}` : "/settings"} class={path.startsWith("/settings") || path.startsWith("/@") || path === "/login" || path === "/signup" ? "active" : ""}>
         <Icon name="user" size={22} />
         <span>You</span>
       </a>

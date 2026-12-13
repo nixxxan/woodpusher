@@ -3,7 +3,7 @@ import { TIME_CONTROLS, tcParam, tcLabel } from "../lib/timecontrols";
 import { navigate } from "../lib/router";
 import { unlockAudio } from "../lib/sound";
 import { ReplayBoard, OPERA_GAME } from "../components/ReplayBoard";
-import { BOTS, botById, ratingLabel } from "../../shared/bots";
+import { BOTS, botById, ratingLabel, isEstimate } from "../../shared/bots";
 import { Avatar } from "../components/Avatar";
 import { prefs, setPrefs } from "../lib/prefs";
 import { startBotGame, sameTc } from "./Bots";
@@ -44,19 +44,19 @@ export function Home() {
             </div>
           </div>
           <button class="quick-start" onClick={() => startBotGame(last, tc, undefined, coach)}>
-            <Avatar spec={last.avatar} size={56} title={last.name} />
+            <Avatar spec={last.avatar} size={56} />
             <span class="qs-text">
               <span class="qs-title">Play {last.name} now</span>
               <span class="qs-sub">{ratingLabel(last.elo)} · {tc ? tcLabel(tc) : "no clock"}{coach ? " · with the coach" : ""} · tap a face below to pick someone else</span>
             </span>
             <span class="qs-go" aria-hidden="true">Play</span>
           </button>
-          <div class="bot-strip" aria-label="Bots — tap to play">
+          <div class="bot-strip" role="group" aria-label="Bots: tap one to play">
             {BOTS.map((b) => (
               <button class="bot-face" onClick={() => startBotGame(b, tc, undefined, coach)} title={`${b.name} — ${b.tagline}`}>
-                <Avatar spec={b.avatar} size={64} title={b.name} />
+                <Avatar spec={b.avatar} size={64} />
                 <span class="bf-name">{b.name.replace("Sister ", "Sr. ")}</span>
-                <span class="bf-elo">{ratingLabel(b.elo)}</span>
+                <span class="bf-elo" title={isEstimate(b.elo) ? "Estimated rating" : undefined}>{ratingLabel(b.elo)}</span>
               </button>
             ))}
           </div>
@@ -65,7 +65,10 @@ export function Home() {
               <input type="checkbox" checked={coach} onChange={toggleCoach} />
               <span><strong>Play with the coach</strong> — warnings, hints and a comment on every mistake</span>
             </label>
-            <a class="see-all" href="/bots">All bots, with their stories →</a>
+            <span class="see-all-wrap">
+              <a class="see-all" href="/bots">All bots, with their stories →</a>
+              <small class="muted">~ marks an estimated rating</small>
+            </span>
           </div>
         </section>
 

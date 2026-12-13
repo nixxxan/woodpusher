@@ -64,6 +64,8 @@ export class BotGame {
   private unsub: () => void;
   private destroyed = false;
   private lastHandledPly = -1;
+  /** Bumped on takeback / game end: evaluations from an older epoch are stale. */
+  private epoch = 0;
 
   constructor(
     public session: GameSession,
@@ -103,13 +105,19 @@ export class BotGame {
   destroy() {
     this.destroyed = true;
     this.gen++;
+    this.epoch++;
     this.unsub();
     this.listeners.clear();
     stockfish.clear();
+    stockfish.stop();
+  }
+
+  /** Remember what this bot said, newest first, so the next game says something else. */
+  private rememberLine(line: string) {
     try {
       const prev: string[] = JSON.parse(localStorage.getItem(RECENT_KEY(this.bot.id)) ?? "[]");
-      const merged = [...this.picker.usedLines(), ...prev].slice(0, 30);
-      localStorage.setItem(RECENT_KEY(this.bot.id), JSON.stringify(merged));
+      const next = [line, ...prev.filter((l) => l !== line)].slice(0, 120);
+      localStorage.setItem(RECENT_KEY(this.bot.id), JSON.stringify(next));
     } catch {}
   }
 
@@ -118,8 +126,11 @@ export class BotGame {
     const ply = s.plies.length;
     if (s.end) {
       if (this.lastHandledPly !== -2) {
+        // Judge the final move too (checkmate, stalemate, a draw thrown away).
+        if (this.coach && s.end.reason !== "aborted" && ply > 0 && !this.judged.has(ply)) this.evaluate(ply);
         this.lastHandledPly = -2;
         this.gen++;
+        this.epoch++;
         this.thinking = false;
         if (s.end.reason !== "aborted") {
           if (s.end.winner === this.botColor) this.say("botWin", {}, true);
@@ -134,12 +145,17 @@ export class BotGame {
     // takeback: plies decreased
     if (ply < this.lastHandledPly) {
       this.gen++;
+      this.epoch++;
       this.thinking = false;
       this.evals.length = ply + 1;
       for (const k of [...this.judged]) if (k > ply) this.judged.delete(k);
       this.coachNotes = this.coachNotes.filter((n) => n.ply <= ply);
       this.clearHint();
+      this.losingStreak = 0;
+      this.lastThreat = "";
       this.lastHandledPly = ply;
+      this.say("takeback", {}, true);
+      if (!this.evals[ply]) this.evaluate(ply);
       this.emit();
       if (s.turn === this.botColor) void this.playBotMove();
       return;
@@ -156,7 +172,7 @@ export class BotGame {
     const p = this.session.plies[ply - 1];
     const byBot = p.color === this.botColor;
     const quiet = ply - this.lastChatPly < 3;
-    if (p.flags.includes("p")) {
+    if (p.flags.includes("p") && byBot) {
       this.say("promotion", {}, true);
       return;
     }
@@ -172,8 +188,10 @@ export class BotGame {
   private say(ev: ChatEvent, vars: Record<string, string> = {}, force = false) {
     const ply = this.session.plies.length;
     if (!force && ply - this.lastChatPly < 2) return;
-    const text = this.picker.pick(ev, vars);
-    if (!text) return;
+    const picked = this.picker.pickRaw(ev);
+    if (!picked) return;
+    this.rememberLine(picked);
+    const text = picked.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? "");
     this.lastChatPly = ply;
     this.messages = [...this.messages, { from: "bot", text, ply }];
     this.emit();
@@ -189,10 +207,27 @@ export class BotGame {
     const s = this.session;
     const fen = s.fenAt(ply);
     const chess = new Chess(fen);
-    if (chess.isGameOver()) return;
-    const gen = this.gen;
-    void stockfish.search(fen, [], { depth: this.coach ? 12 : 10, multipv: 2 }).then((r) => {
+    const epoch = this.epoch;
+    if (chess.isGameOver()) {
+      // Score the final position ourselves so the move into it is judged too.
+      const mated = chess.isCheckmate();
+      this.evals[ply] = {
+        cp: mated ? (chess.turn() === "w" ? -100000 : 100000) : 0,
+        best: null,
+        gap: 0,
+        score: mated ? { cp: -100000 } : { cp: 0 },
+        pv: [],
+        legal: 0,
+        fen,
+      };
+      this.judge(ply, epoch);
+      return;
+    }
+    // The game's own moves go to the engine so it sees repetitions.
+    const moves = s.ucis.slice(0, ply);
+    void stockfish.search(s.startFen, moves, { depth: this.coach ? 12 : 10, multipv: 2 }).then((r) => {
       if (this.destroyed || !r.lines.length) return;
+      if (epoch !== this.epoch && !s.end) return; // taken back meanwhile
       if (s.fenAt(ply) !== fen) return; // a takeback changed this ply meanwhile
       const stm = chess.turn() === "w" ? 1 : -1;
       const best = lineCp(r.lines[0]);
@@ -208,8 +243,8 @@ export class BotGame {
       };
       // Judge the move into this position and, if it already arrived, the
       // move out of it (evaluations can finish out of order).
-      this.judge(ply, gen);
-      if (this.evals[ply + 1]) this.judge(ply + 1, gen);
+      this.judge(ply, epoch);
+      if (this.evals[ply + 1]) this.judge(ply + 1, epoch);
       if (this.coach && ply === s.plies.length && toSide(chess.turn()) !== this.botColor) void this.checkThreat(ply, fen);
     });
   }
@@ -220,8 +255,8 @@ export class BotGame {
   }
 
   /** Compare consecutive evaluations to detect blunders and only-moves. */
-  private judge(ply: number, gen: number) {
-    if (gen !== this.gen && ply < this.session.plies.length - 1) return;
+  private judge(ply: number, epoch: number) {
+    if (epoch !== this.epoch && !this.session.end) return;
     if (this.judged.has(ply)) return;
     const before = this.evals[ply - 1];
     const after = this.evals[ply];
@@ -233,7 +268,10 @@ export class BotGame {
     const wpBefore = winProb(before.cp * sign);
     const wpAfter = winProb(after.cp * sign);
     const byBot = mv.color === this.botColor;
-    if (wpBefore - wpAfter > 0.25 && wpBefore > 0.25) {
+    const over = !!this.session.end;
+    if (over) {
+      // The end-of-game line has been said; only the coach comments now.
+    } else if (wpBefore - wpAfter > 0.25 && wpBefore > 0.25) {
       this.say(byBot ? "botBlunder" : "userBlunder", {}, true);
     } else if (!byBot && before.best === mv.uci && before.gap >= 150 && wpAfter > 0.35) {
       if (Math.random() < 0.6) this.say("userGood", {}, true);
@@ -261,17 +299,18 @@ export class BotGame {
     const mover = byBot ? this.botColor : opposite(this.botColor);
     const b = this.winFor(before, mover);
     const a = this.winFor(after, mover);
-    const label = labelMove({ before: b, after: a, isBest: before.best === uci, legalMoves: before.legal });
+    const label = labelMove({ before: b, after: a, isBest: before.best === uci, legalMoves: before.legal, bestScore: before.score, replyScore: after.score });
     if (byBot) {
+      if (this.session.end) return;
       // Point out the bot's slip without giving the answer away.
       if ((label === "mistake" || label === "blunder") && a < 70) {
         const you = opposite(this.botColor);
-        const gain = materialAlongLine(after.fen, after.pv, you);
+        const gain = materialAlongLine(after.fen, after.pv, you, 5);
         const mate = after.score.mate !== undefined && after.score.mate > 0 ? after.score.mate : null;
         const userWin = 100 - a;
         const what = mate
           ? `there's a forced mate in ${mate}`
-          : gain.delta >= 1 && userWin >= 55
+          : gain.settled && gain.delta >= 1 && userWin >= 55
             ? "you can win material"
             : userWin >= 65
               ? "you're clearly better now"
@@ -295,7 +334,7 @@ export class BotGame {
       });
       const tail = label === "inaccuracy" ? "" : " You can take it back if you like.";
       this.note(ply, "bad", `${san}: ${label}. ${text}${tail}`);
-    } else if (label === "best" && before.gap >= 150 && before.legal > 1) {
+    } else if (label === "best" && before.best === uci && before.gap >= 150 && before.legal > 1 && a >= 30 && b <= 95) {
       this.note(ply, "good", `${san} was the only good move here. Well found.`);
     }
   }
@@ -316,13 +355,21 @@ export class BotGame {
     }
     if (probe.isGameOver()) return;
     const r = await stockfish.search(nullFen, [], { depth: 10 });
-    if (this.destroyed || this.session.plies.length !== ply || !r.lines[0]) return;
+    if (this.destroyed || this.session.end || this.session.plies.length !== ply || !r.lines[0]) return;
     const line = r.lines[0];
     const mate = line.mate !== undefined && line.mate > 0 && line.mate <= 3 ? line.mate : null;
     const gain = materialAlongLine(nullFen, line.pv, this.botColor);
-    if (!mate && gain.delta < 2) return;
+    // A threat is real only if the free move also improves the engine's
+    // verdict for the bot, not just its material on a cut-off line.
+    const now = this.evals[ply];
+    const botNow = now ? now.cp * (this.botColor === "white" ? 1 : -1) : 0;
+    const improves = lineCp(line) - botNow >= 150;
     const first = sanLine(nullFen, line.pv, 1)[0];
-    if (!first || first === this.lastThreat) return;
+    if (!first || !improves || (!mate && (gain.delta < 2 || !gain.settled))) {
+      this.lastThreat = "";
+      return;
+    }
+    if (first === this.lastThreat) return;
     this.lastThreat = first;
     const what = mate ? (mate === 1 ? "mate" : `mate in ${mate}`) : `to win ${gain.delta >= 5 ? "a lot of material" : gain.delta >= 3 ? "a piece" : "material"}`;
     this.note(ply, "warn", `Careful: ${this.bot.name} threatens ${first}, ${mate ? "with " : ""}${what}.`);

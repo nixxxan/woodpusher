@@ -4,6 +4,8 @@ import { buildPgn } from "../../shared/game";
 import type { GameSession } from "./session";
 import type { Color } from "../../shared/clock";
 import { tcLabel } from "../../shared/clock";
+import { getMe } from "./me";
+import { api } from "./api";
 
 export interface LocalGame {
   id: string;
@@ -70,5 +72,28 @@ export function saveLocalGame(
   try {
     localStorage.setItem(KEY, JSON.stringify(all));
   } catch {}
+  if (getMe() && g.kind !== "online") void uploadGame(g, s.tc ? `${s.tc.initial}+${s.tc.increment}` : "-");
   return g;
+}
+
+/** Copy a finished bot / coach / same-device game to the player's account. */
+async function uploadGame(g: LocalGame, tc: string) {
+  try {
+    await api("/api/games", {
+      body: {
+        kind: g.kind,
+        startFen: g.startFen,
+        moves: g.ucis,
+        result: g.result,
+        reason: g.reason,
+        tc,
+        opponent: g.opponent,
+        opponentRating: g.opponentRating,
+        color: g.color,
+        clocks: g.clocks.map((c) => (c === undefined ? null : c)),
+      },
+    });
+  } catch {
+    // Kept locally either way; the account copy is a convenience.
+  }
 }

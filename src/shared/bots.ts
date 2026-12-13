@@ -242,7 +242,7 @@ export const BOTS: Bot[] = [
       userCapture: ["Lost the {piece} in midfield. Regroup.", "Good pressing.", "That's a yellow card for my defence."],
       botCheck: ["Check. Shot on target.", "Check. Your king is under the high ball."],
       userCheck: ["Check. Park the bus.", "Pressure on goal. I defend."],
-      userBlunder: ["You left the back door open.", "Your {piece} is out of position, my friend."],
+      userBlunder: ["You left the back door open.", "That was out of position, my friend."],
       botBlunder: ["Own goal. I'll hear about that in the dressing room.", "Bad pass. My fault."],
       userGood: ["Through ball. Beautiful.", "That's a professional move."],
       promotion: ["Youth academy graduate. A new queen.", "From the bench to the starting eleven."],
@@ -538,17 +538,32 @@ export function pieceName(c: string | undefined): string {
  */
 export class ChatPicker {
   private used = new Set<string>();
-  constructor(private bot: Bot, private recent: Set<string> = new Set(), private rng: () => number = Math.random) {}
+  /**
+   * `recent` lists lines said in earlier games, newest first. A line never
+   * repeats within a game; across games, unused lines come first, then the
+   * ones said longest ago.
+   */
+  private recent: string[];
+  constructor(private bot: Bot, recent: Iterable<string> = [], private rng: () => number = Math.random) {
+    this.recent = [...recent];
+  }
+
+  /** The chosen line with placeholders left in. */
+  pickRaw(ev: ChatEvent): string | null {
+    const pool = this.bot.lines[ev] ?? [];
+    const unused = pool.filter((l) => !this.used.has(l));
+    if (!unused.length) return null; // stay quiet rather than repeat
+    const fresh = unused.filter((l) => !this.recent.includes(l));
+    let line: string;
+    if (fresh.length) line = fresh[Math.floor(this.rng() * fresh.length)];
+    else line = unused.reduce((a, b) => (this.recent.indexOf(b) > this.recent.indexOf(a) ? b : a)); // said longest ago
+    this.used.add(line);
+    return line;
+  }
 
   pick(ev: ChatEvent, vars: Record<string, string> = {}): string | null {
-    const pool = this.bot.lines[ev] ?? [];
-    const fresh = pool.filter((l) => !this.used.has(l) && !this.recent.has(l));
-    const unusedThisGame = pool.filter((l) => !this.used.has(l));
-    const options = fresh.length ? fresh : unusedThisGame;
-    if (!options.length) return null; // stay quiet rather than repeat
-    const line = options[Math.floor(this.rng() * options.length)];
-    this.used.add(line);
-    return line.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? "");
+    const line = this.pickRaw(ev);
+    return line === null ? null : line.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? "");
   }
 
   usedLines(): string[] {

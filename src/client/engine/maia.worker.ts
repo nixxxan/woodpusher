@@ -18,11 +18,26 @@ function load(): Promise<void> {
     topK: 0,
     onProgress: (loaded, total) => postMessage({ type: "progress", loaded, total }),
   });
+  let timer: ReturnType<typeof setTimeout> | undefined;
   loading = Promise.race([
     maia.load(),
-    new Promise<never>((_, rej) => setTimeout(() => rej(new Error("Maia-3 took too long to load. Check your connection and reload.")), 90_000)),
-  ]).then(() => postMessage({ type: "ready" }));
-  loading.catch((e) => postMessage({ type: "error", message: String(e?.message ?? e) }));
+    new Promise<never>((_, rej) => {
+      timer = setTimeout(() => rej(new Error("Maia-3 took too long to load. Check your connection and try again.")), 90_000);
+    }),
+  ]).then(
+    () => {
+      clearTimeout(timer);
+      postMessage({ type: "ready" });
+    },
+    (e) => {
+      clearTimeout(timer);
+      // Let the next request try again instead of failing for good.
+      loading = null;
+      maia = null;
+      postMessage({ type: "error", message: String(e?.message ?? e) });
+      throw e;
+    },
+  );
   return loading;
 }
 

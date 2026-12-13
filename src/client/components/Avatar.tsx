@@ -3,7 +3,9 @@
 import type { AvatarSpec } from "../../shared/bots";
 
 function shade(hex: string, amt: number): string {
-  const n = parseInt(hex.slice(1), 16);
+  let h = hex.slice(1);
+  if (h.length === 3) h = h.replace(/./g, "$&$&"); // #abc -> #aabbcc
+  const n = parseInt(h, 16);
   const r = Math.max(0, Math.min(255, ((n >> 16) & 255) + amt));
   const g = Math.max(0, Math.min(255, ((n >> 8) & 255) + amt));
   const b = Math.max(0, Math.min(255, (n & 255) + amt));
@@ -21,7 +23,14 @@ export function Avatar({ spec, size = 64, title }: { spec: AvatarSpec; size?: nu
   const veil = x.has("veil");
 
   return (
-    <svg viewBox="0 0 64 64" width={size} height={size} role="img" aria-label={title} class="avatar">
+    <svg
+      viewBox="0 0 64 64"
+      width={size}
+      height={size}
+      class="avatar"
+      // Decorative next to a visible name; a named image only when titled.
+      {...(title ? { role: "img", "aria-label": title } : { "aria-hidden": "true" })}
+    >
       <rect width="64" height="64" fill={spec.bg} />
       {/* soft light behind the head */}
       <circle cx="32" cy="26" r="24" fill={shade(spec.bg, 14)} />

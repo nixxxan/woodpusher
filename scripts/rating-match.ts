@@ -48,10 +48,18 @@ if (isMainThread) {
   const sorted = [...BOTS].sort((a, b) => a.elo - b.elo);
   const jobs: Job[] = [];
   let id = 0;
+  // The seed depends only on the pairing and the game number within it, so
+  // a resumed run with a different schedule or roster never mistakes one
+  // game for another.
+  const pairSeed = (w: string, b: string, g: number) => {
+    let h = 2166136261;
+    for (const ch of `${w}|${b}|${g}`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+    return h >>> 0;
+  };
   const add = (a: string, b: string, n: number) => {
     for (let g = 0; g < n; g++) {
       const [w, bl] = g % 2 === 0 ? [a, b] : [b, a];
-      jobs.push({ id: id++, white: w, black: bl, seed: 1000 + id * 7919 });
+      jobs.push({ id: id++, white: w, black: bl, seed: pairSeed(w, bl, g) });
     }
   };
   for (let i = 0; i + 1 < sorted.length; i++) add(sorted[i].id, sorted[i + 1].id, adjacent);
@@ -59,11 +67,14 @@ if (isMainThread) {
 
   fs.mkdirSync("data/ratings", { recursive: true });
   const outPath = "data/ratings/games.jsonl";
-  const done = new Set<number>();
+  const key = (j: { white: string; black: string; seed: number }) => `${j.white}|${j.black}|${j.seed}`;
+  const done = new Set<string>();
   if (fs.existsSync(outPath)) {
-    for (const line of fs.readFileSync(outPath, "utf8").split("\n")) if (line) done.add(JSON.parse(line).id);
+    for (const line of fs.readFileSync(outPath, "utf8").split("\n")) if (line) done.add(key(JSON.parse(line)));
   }
-  const queue = jobs.filter((j) => !done.has(j.id));
+  const queue = jobs.filter((j) => !done.has(key(j)));
+  const attempts = new Map<string, number>();
+  const failed: Job[] = [];
   console.log(`${jobs.length} games scheduled, ${done.size} already played, ${queue.length} to go; ${workers} workers x ${concurrency}`);
   const total = queue.length;
   const out = fs.openSync(outPath, "a");
@@ -72,7 +83,14 @@ if (isMainThread) {
   let live = workers;
   for (let w = 0; w < workers; w++) {
     const worker = new Worker(new URL(import.meta.url), { workerData: { concurrency } });
-    worker.on("message", (m: { type: string; result?: GameResult }) => {
+    worker.on("message", (m: { type: string; result?: GameResult; failed?: Job }) => {
+      if (m.type === "failed" && m.failed) {
+        // Retry a failed game once, then report it instead of silently dropping it.
+        const n = (attempts.get(key(m.failed)) ?? 0) + 1;
+        attempts.set(key(m.failed), n);
+        if (n < 2) queue.push(m.failed);
+        else failed.push(m.failed);
+      }
       if (m.type === "result" && m.result) {
         fs.writeSync(out, JSON.stringify(m.result) + "\n");
         finished++;
@@ -81,7 +99,7 @@ if (isMainThread) {
           console.log(`${finished}/${total}  ${rate.toFixed(2)} games/s  eta ${Math.round((total - finished) / rate / 60)} min`);
         }
       }
-      if (m.type === "result" || m.type === "ready") {
+      if (m.type === "result" || m.type === "ready" || m.type === "failed") {
         const next = queue.shift();
         worker.postMessage(next ?? null);
       }
@@ -91,6 +109,11 @@ if (isMainThread) {
       if (--live === 0) {
         fs.closeSync(out);
         console.log(`done in ${Math.round((Date.now() - t0) / 1000)} s`);
+        if (failed.length) {
+          console.error(`${failed.length} game(s) failed twice and were not recorded:`);
+          for (const f of failed) console.error(`  ${f.white} vs ${f.black} (seed ${f.seed})`);
+          process.exitCode = 1;
+        }
       }
     });
   }
@@ -170,8 +193,8 @@ if (isMainThread) {
       play(job)
         .then((result) => parentPort!.postMessage({ type: "result", result }))
         .catch((e) => {
-          console.error(`game ${job.id} failed:`, e);
-          parentPort!.postMessage({ type: "ready" });
+          console.error(`game ${job.white} vs ${job.black} failed:`, e);
+          parentPort!.postMessage({ type: "failed", failed: job });
         })
         .finally(() => {
           active--;

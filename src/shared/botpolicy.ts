@@ -123,7 +123,8 @@ export function candidatesFor(policy: Map<string, number>, n: number, minMass: n
  */
 export function pickVerified(scored: { uci: string; cp: number; prior: number }[]): string {
   const best = Math.max(...scored.map((s) => s.cp));
-  const close = scored.filter((s) => s.cp >= best - 15);
+  // A forced mate is never "close enough" to a faster one.
+  const close = best >= 9000 ? scored.filter((s) => s.cp === best) : scored.filter((s) => s.cp >= best - 15);
   return close.sort((a, b) => b.prior - a.prior)[0].uci;
 }
 
