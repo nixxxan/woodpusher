@@ -28,6 +28,9 @@ export class OnlineSession extends GameSession {
   private pingTimer: number | null = null;
   private retryTimer: number | null = null;
   private lastFlagAt = 0;
+  private failedOpens = 0;
+  /** true once the server has said there is no such game */
+  missing = false;
 
   constructor(id: string) {
     super(null);
@@ -45,11 +48,15 @@ export class OnlineSession extends GameSession {
   // ---------- connection ----------
 
   private open() {
+    if (this.missing) return;
+    if (this.retryTimer !== null) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const ws = new WebSocket(`${proto}//${location.host}/api/games/${encodeURIComponent(this.id)}/ws`);
     this.ws = ws;
     ws.onopen = () => {
       this.retries = 0;
+      this.failedOpens = 0;
       this.link = "open";
       this.ping();
       this.emit();
@@ -68,6 +75,20 @@ export class OnlineSession extends GameSession {
       this.link = this.game?.end ? "closed" : "reconnecting";
       this.emit();
       if (this.game?.end && this.game.rematchId) return;
+      // Never got in: after a few tries, ask whether the game exists at all.
+      if (!this.game && ++this.failedOpens >= 3) {
+        fetch(`/api/games/${encodeURIComponent(this.id)}/live`)
+          .then((r) => {
+            if (r.status === 404) {
+              this.missing = true;
+              this.closedByUs = true;
+              this.link = "closed";
+              this.error = "There's no game here. It may have been aborted before it started.";
+              this.emit();
+            }
+          })
+          .catch(() => {});
+      }
       // Back off: 0.5 s, 1 s, 2 s, then every 4 s.
       const delay = Math.min(4000, 500 * 2 ** this.retries++);
       this.retryTimer = setTimeout(() => this.open(), delay) as unknown as number;
@@ -82,7 +103,7 @@ export class OnlineSession extends GameSession {
   }
 
   private ping() {
-    this.send({ t: "ping", c: performance.now(), lag: Math.round(this.rtt / 2) });
+    this.send({ t: "ping", c: performance.now() });
   }
 
   private onVisibility = () => {
@@ -94,6 +115,7 @@ export class OnlineSession extends GameSession {
   private onMessage(m: ServerMsg) {
     switch (m.t) {
       case "state":
+        this.error = null;
         this.you = m.you;
         this.syncTime(m.now);
         this.applyState(m.game);
@@ -127,10 +149,18 @@ export class OnlineSession extends GameSession {
       case "chat":
         this.chat = [...this.chat.slice(-49), m.msg];
         break;
-      case "pong":
-        this.rtt = performance.now() - m.c;
-        this.syncTime(m.now);
+      case "pong": {
+        // Ignore samples from a throttled background tab or a stall; smooth the rest.
+        const sample = performance.now() - m.c;
+        if (!document.hidden && sample >= 0 && sample < 2000) {
+          this.rtt = this.rtt === 0 ? sample : 0.75 * this.rtt + 0.25 * sample;
+          this.syncTime(m.now);
+        }
         break;
+      }
+      case "sp":
+        this.send({ t: "sp", n: m.n });
+        return;
       case "error":
         this.error = m.message;
         if (m.resync) this.reconnect();
@@ -190,6 +220,8 @@ export class OnlineSession extends GameSession {
   }
 
   private reconnect() {
+    if (this.retryTimer !== null) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
     if (this.ws) {
       const ws = this.ws;
       this.ws = null;
@@ -243,6 +275,10 @@ export class OnlineSession extends GameSession {
   }
   declineRematch() {
     this.send({ t: "rematch-decline" });
+  }
+  /** Tell the room you've blocked your opponent (it checks the database itself). */
+  blocked() {
+    this.send({ t: "block" });
   }
   sendChat(text: string): boolean {
     return this.send({ t: "chat", text });

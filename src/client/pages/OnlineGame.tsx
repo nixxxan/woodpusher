@@ -42,7 +42,14 @@ export function OnlineGame({ id }: { id: string }) {
   if (!g) {
     return (
       <div class="page-narrow">
-        {session.error ? <p class="error" role="alert">{session.error}</p> : <p class="muted">Connecting to the game…</p>}
+        {session.error ? (
+          <>
+            <p class="error" role="alert">{session.error}</p>
+            <a class="btn" href="/play/online">Find a game</a>
+          </>
+        ) : (
+          <p class="muted" role="status">Connecting to the game…</p>
+        )}
       </div>
     );
   }
@@ -76,11 +83,11 @@ export function OnlineGame({ id }: { id: string }) {
       }
       side={
         <>
-          <section class="panel online-status" aria-live="polite">
-            {session.link === "reconnecting" && <p class="warn">Connection lost. Reconnecting… your clock keeps running on the server.</p>}
+          <section class="panel online-status">
+            {session.link === "reconnecting" && <p class="warn" role="status">Connection lost. Reconnecting… your clock keeps running on the server.</p>}
             {session.error && <p class="error" role="alert">{session.error}</p>}
             {g.drawOffer && opp && g.drawOffer === opp && !g.end && (
-              <div class="offer">
+              <div class="offer" role="status">
                 <span>{g[opp].name} offers a draw.</span>
                 <button class="btn" onClick={() => session.acceptDraw()}>Accept</button>
                 <button class="btn-quiet" onClick={() => session.declineDraw()}>Decline</button>
@@ -88,12 +95,17 @@ export function OnlineGame({ id }: { id: string }) {
             )}
             {oppAway && abandonIn !== null && (
               <p class="warn">
-                {g[opp!].name} has disconnected. {session.plies.length < 2 ? "The game is aborted" : "You win"} if they're not back in {abandonIn}s.
+                <span role="status">{g[opp!].name} has disconnected.</span>{" "}
+                {session.plies.length < 2 ? "The game is aborted" : "You win"} if they're not back in <span aria-live="off">{abandonIn}s</span>.
               </p>
             )}
-            {yourMoveFirst && firstIn !== null && <p class="warn">Make your first move within {firstIn}s or the game is aborted.</p>}
+            {yourMoveFirst && firstIn !== null && (
+              <p class="warn">
+                Make your first move within <span aria-live="off">{firstIn}s</span> or the game is aborted.
+              </p>
+            )}
             {spectator && !g.end && <p class="muted">You're watching. Player chat is private.</p>}
-            {g.end && <EndSummary session={session} />}
+            {g.end && <div role="status"><EndSummary session={session} /></div>}
           </section>
           {!spectator && <ChatBox session={session} />}
         </>
@@ -106,7 +118,7 @@ export function OnlineGame({ id }: { id: string }) {
           {g.rematchOffer === you && !g.rematchId && <span class="muted">Rematch offered…</span>}
           {g.rematchId && <button class="btn" onClick={() => navigate(`/game/${g.rematchId}`)}>Go to the rematch</button>}
           {g.end?.reason !== "aborted" && <a class="btn-quiet" href={`/analysis?game=${g.id}`}>Review</a>}
-          <a class="btn-quiet" href={`/play/online?tc=${g.tc ? `${g.tc.initial}%2B${g.tc.increment}` : ""}&go=1`}>New opponent</a>
+          <a class="btn-quiet" href={`/play/online?tc=${g.tc ? `${g.tc.initial}%2B${g.tc.increment}` : ""}&go=1${g.rated ? "" : "&casual=1"}`}>New opponent</a>
         </>
       }
     />
@@ -134,6 +146,41 @@ function ChatBox({ session }: { session: OnlineSession }) {
   const opp = g[opposite(you)];
   const [text, setText] = useState("");
   const [menu, setMenu] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const close = (refocus = true) => {
+    setMenu(false);
+    if (refocus) trigger.current?.focus();
+  };
+  // Menu button pattern: focus the first item, arrows move, Escape and outside clicks close.
+  useEffect(() => {
+    if (!menu) return;
+    const items = () => [...(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+    items()[0]?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      const list = items();
+      const i = list.indexOf(document.activeElement as HTMLElement);
+      if (e.key === "Escape") {
+        e.preventDefault();
+        close();
+      } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        list[(i + (e.key === "ArrowDown" ? 1 : -1) + list.length) % list.length]?.focus();
+      } else if (e.key === "Home" || e.key === "End") {
+        e.preventDefault();
+        list[e.key === "Home" ? 0 : list.length - 1]?.focus();
+      } else if (e.key === "Tab") close(false);
+    };
+    const onDown = (e: PointerEvent) => {
+      if (!menuRef.current?.contains(e.target as Node) && !trigger.current?.contains(e.target as Node)) close(false);
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", onDown);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", onDown);
+    };
+  }, [menu]);
   const [note, setNote] = useState<string | null>(null);
   const log = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -144,7 +191,7 @@ function ChatBox({ session }: { session: OnlineSession }) {
     try {
       await api(`/api/users/${encodeURIComponent(opp.name)}/block`, { method: "POST", body: {} });
       setNote(`Blocked ${opp.name}. You won't see their chat or be paired with them again.`);
-      session.chat = session.chat.filter((m) => m.name !== opp.name);
+      session.blocked();
     } catch (e) {
       setNote(e instanceof ApiError ? e.message : "Couldn't block.");
     }
@@ -165,15 +212,15 @@ function ChatBox({ session }: { session: OnlineSession }) {
       <header class="chat-head online">
         <div class="chat-name">Chat with {opp.name}</div>
         <div class="menu-wrap">
-          <button class="iconbtn" aria-label={`Options for ${opp.name}`} aria-expanded={menu} onClick={() => setMenu(!menu)}>
+          <button ref={trigger} class="iconbtn" aria-label={`Options for ${opp.name}`} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
             <Icon name="dots" />
           </button>
           {menu && (
-            <div class="menu" role="menu">
-              <a role="menuitem" href={`/@/${encodeURIComponent(opp.name)}`}>View profile</a>
-              <button role="menuitem" onClick={block}>Block {opp.name}</button>
-              <button role="menuitem" onClick={() => report("abuse")}>Report abuse in chat</button>
-              <button role="menuitem" onClick={() => report("cheating")}>Report cheating</button>
+            <div class="menu" role="menu" ref={menuRef} aria-label={`Options for ${opp.name}`}>
+              <a role="menuitem" tabIndex={-1} href={`/@/${encodeURIComponent(opp.name)}`}>View profile</a>
+              <button role="menuitem" tabIndex={-1} onClick={block}>Block {opp.name}</button>
+              <button role="menuitem" tabIndex={-1} onClick={() => report("abuse")}>Report abuse in chat</button>
+              <button role="menuitem" tabIndex={-1} onClick={() => report("cheating")}>Report cheating</button>
             </div>
           )}
         </div>

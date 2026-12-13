@@ -223,11 +223,7 @@ route("GET", "/api/games/:id/ws", async (req, env, p) => {
   if (!/^[A-Za-z0-9_-]{6,24}$/.test(p.id)) fail(404, "No such game.");
   const u = await currentUser(env, req);
   const headers = new Headers({ Upgrade: "websocket" });
-  if (u) {
-    headers.set("X-User-Id", u.id);
-    const rows = await env.DB.prepare("SELECT blocked_id FROM blocks WHERE blocker_id = ?").bind(u.id).all<{ blocked_id: string }>();
-    headers.set("X-Blocked", rows.results.map((r) => r.blocked_id).join(","));
-  }
+  if (u) headers.set("X-User-Id", u.id);
   return env.GAME_ROOM.get(env.GAME_ROOM.idFromName(p.id)).fetch("https://room/ws", { headers });
 });
 
@@ -290,10 +286,7 @@ route("POST", "/api/challenges/:id/accept", async (req, env, p) => {
     .first();
   if (blockedEither) fail(403, "You can't play this player.");
   const gameId = randomId(9);
-  // Claim the challenge first so two people can't both accept it.
-  const claim = await env.DB.prepare("UPDATE challenges SET status = 'accepted', game_id = ? WHERE id = ? AND status = 'open'").bind(gameId, c.id).run();
-  if (!claim.meta.changes) fail(409, "Someone else accepted it first.");
-  const from = await env.DB.prepare("SELECT id, username FROM users WHERE id = ?").bind(c.from_id).first<{ id: string; username: string }>();
+  const from = await env.DB.prepare("SELECT id, username FROM users WHERE id = ? AND disabled = 0").bind(c.from_id).first<{ id: string; username: string }>();
   if (!from) fail(404, "The challenger's account is gone.");
   const tc = parseTcKey(c.tc)!;
   const speed = speedOf(tc);
@@ -306,8 +299,13 @@ route("POST", "/api/challenges/:id/accept", async (req, env, p) => {
     tc,
     rated: !!c.rated,
   };
+  // Start the room first, then claim the challenge: the challenger's page
+  // only ever sees a game id that exists. If two people accept at once,
+  // one claim wins; the loser's empty room aborts itself unsaved.
   const res = await env.GAME_ROOM.get(env.GAME_ROOM.idFromName(gameId)).fetch("https://room/init", { method: "POST", body: JSON.stringify(init) });
   if (!res.ok) fail(500, "Couldn't start the game.");
+  const claim = await env.DB.prepare("UPDATE challenges SET status = 'accepted', game_id = ? WHERE id = ? AND status = 'open'").bind(gameId, c.id).run();
+  if (!claim.meta.changes) fail(409, "Someone else accepted it first.");
   return json({ gameId });
 });
 
@@ -348,7 +346,14 @@ route("POST", "/api/reports", async (req, env) => {
   if (id === u.id) fail(400, "You can't report yourself.");
   const reason = b.reason === "cheating" || b.reason === "abuse" ? b.reason : "other";
   const note = b.note === undefined ? "" : str(b.note, "Note", 500);
-  const gameId = typeof b.gameId === "string" && /^[A-Za-z0-9_-]{6,24}$/.test(b.gameId) ? b.gameId : null;
+  // A report is about a game the two of you played online.
+  const gameId = typeof b.gameId === "string" && /^[A-Za-z0-9_-]{6,24}$/.test(b.gameId) ? b.gameId : fail(400, "Report from the game itself.");
+  const played = await env.DB.prepare(
+    "SELECT 1 FROM games WHERE id = ?1 AND kind = 'online' AND ((white_id = ?2 AND black_id = ?3) OR (white_id = ?3 AND black_id = ?2))",
+  )
+    .bind(gameId, u.id, id)
+    .first();
+  if (!played) fail(400, "You can only report someone from a finished game you played with them.");
   await env.DB.prepare("INSERT OR IGNORE INTO reports (reporter_id, reported_id, game_id, reason, note, created_at) VALUES (?, ?, ?, ?, ?, ?)")
     .bind(u.id, id, gameId, reason, note, Date.now())
     .run();

@@ -80,8 +80,27 @@ screenshots with a written critique, a deploy, and a read-only review by
 | 2 Bots | Done, deployed. 1,000 rating games in RATINGS.md. Reviewed by agy; findings fixed (see below). |
 | 3 Coach and analysis | Done, deployed. Reviewed with milestone 2. |
 | 4 Accounts | Done, deployed. Reviewed by agy (18 findings, all real); fixed (see below). |
-| 5 Online | Done: queue, challenge links, server rooms with server clocks, reconnects, rated games, chat filter, block, report, fair-play signals. Tested by `scripts/online-smoke.mjs` (37 checks), `online-timing.mjs` (flag, first-move abort, abandonment) and `online-ui.mjs` (two browsers). |
+| 5 Online | Done: queue, challenge links, server rooms with server clocks, reconnects, rated games, chat filter, block, report, fair-play signals. Reviewed by agy (18 findings, all real); fixed. Tested by `scripts/online-smoke.mjs` (46 checks), `online-timing.mjs` (flag, first-move abort, abandonment) and `online-ui.mjs` (two browsers). |
 | 6 More | Not started. |
+
+### Fixed after the milestone 5 review
+- Lag credit is measured by the server (its own probes, smoothed, capped
+  at 250 ms), never taken from the client, and never comes off the
+  opponent's clock; flag fall waits for the mover's measured lag.
+- Reports must name an online game both players were in; only reports
+  from opponents with accounts older than 3 days count towards review.
+- A game is saved and rated exactly once, in one transaction; two games
+  ending together both count; a failed save is retried by alarm.
+- Lobby: one pairing pass at a time, seekers claimed before any await,
+  stale seeks ignored, rated and casual counted apart, no endless alarm.
+- Blocking mid-game stops chat and rematches at once; the block list no
+  longer rides on the socket (it overflowed at ~100 blocks).
+- Rematches can't be created twice and use current ratings; checkmate
+  and its result are stored together; `e2e4q` and `null` messages are
+  refused; chat and draw offers are limited per player, not per socket.
+- Client: smoothed round trip, reconnect timer cleared, a missing game
+  says so, countdowns no longer flood screen readers, menu works from
+  the keyboard, "New opponent" keeps casual games casual.
 
 ### Fixed after the milestone 4 review
 - CSRF: exact origins only (no wildcard preview subdomains, no plain

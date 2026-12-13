@@ -61,7 +61,11 @@ export type ClientMsg =
   | { t: "rematch" }
   | { t: "rematch-decline" }
   | { t: "chat"; text: string }
-  | { t: "ping"; c: number; lag?: number }
+  | { t: "ping"; c: number }
+  /** echo of the server's lag probe, sent back at once */
+  | { t: "sp"; n: number }
+  /** "I just blocked my opponent": the room re-checks and stops their chat and rematches */
+  | { t: "block" }
   | { t: "flag" }
   | { t: "focus"; hidden: boolean };
 
@@ -74,6 +78,8 @@ export type ServerMsg =
   | { t: "chat"; msg: ChatMsg }
   | { t: "presence"; connected: { white: boolean; black: boolean }; abandonAt: number | null; firstMoveBy: number | null }
   | { t: "pong"; c: number; now: number }
+  /** lag probe: echo it straight back */
+  | { t: "sp"; n: number }
   | { t: "error"; message: string; resync?: boolean };
 
 /** Browser -> lobby */
@@ -82,6 +88,7 @@ export type LobbyClientMsg = { t: "seek"; tc: string; rated: boolean } | { t: "c
 export type LobbyServerMsg =
   | { t: "seeking"; tc: string; rated: boolean }
   | { t: "paired"; gameId: string }
+  /** seekers per queue, keyed "300+3/rated" or "300+3/casual" */
   | { t: "counts"; seeking: Record<string, number> }
   | { t: "error"; message: string }
   | { t: "pong" };

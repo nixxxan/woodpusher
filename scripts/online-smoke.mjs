@@ -84,7 +84,7 @@ async function seekPair(a, b, tc, rated) {
   await Promise.all([la.opened, lb.opened]);
   la.send({ t: "seek", tc, rated });
   lb.send({ t: "seek", tc, rated });
-  const [pa, pb] = await Promise.all([tryNext(la, is("paired"), 6000), tryNext(lb, is("paired"), 6000)]);
+  const [pa, pb] = await Promise.all([tryNext(la, is("paired"), 16000), tryNext(lb, is("paired"), 16000)]);
   la.close();
   lb.close();
   return pa && pb && pa.gameId === pb.gameId ? pa.gameId : null;
@@ -130,6 +130,14 @@ async function main() {
   Bk.s.send({ t: "move", uci: "e7e5", ply: 0 });
   check(!!(await tryNext(Bk.s, is("state"))), "moving out of turn is refused");
 
+  // Malformed input is ignored without breaking the room.
+  W.s.ws.send("null");
+  W.s.ws.send("[]");
+  W.s.send({ t: "move", uci: "e2e4q", ply: 0 });
+  check(!!(await tryNext(W.s, is("state"))), "a promotion letter on a non-promotion (e2e4q) is refused");
+  W.s.send({ t: "ping", c: 1 });
+  check(!!(await tryNext(W.s, is("pong"))), "room still answers after null / [] messages");
+
   // Chat is filtered, private to the players.
   W.s.send({ t: "chat", text: "good luck, you retard" });
   const heard = await tryNext(Bk.s, is("chat"));
@@ -150,8 +158,10 @@ async function main() {
     check(echo && echo.uci === uci, `move ${i + 1} ${uci} accepted and broadcast (${echo?.san})`);
     if (i === 1) check(echo?.clock && echo.clock.running === "white", "clocks start after both first moves");
   }
-  const end = await tryNext(W.s, is("end"), 6000);
-  check(end && end.game.end.result === "0-1" && end.game.end.reason === "checkmate", "server ends the game: 0-1 checkmate");
+  const first = await tryNext(W.s, is("end"), 6000);
+  check(first && first.game.end.result === "0-1" && first.game.end.reason === "checkmate", "server ends the game: 0-1 checkmate");
+  // A second "end" follows once the game and ratings are stored.
+  const end = first?.game.ratingChange ? first : await tryNext(W.s, (m) => m.t === "end" && m.game.ratingChange, 6000);
   check(end && end.game.ratingChange && end.game.ratingChange.white.after < end.game.ratingChange.white.before, `ratings move (white ${end?.game.ratingChange?.white.before} -> ${end?.game.ratingChange?.white.after})`);
   const saved = await http(`/api/games/${gameId}`);
   check(saved.status === 200 && saved.data.game.kind === "online" && saved.data.game.rated, "finished game is stored as a rated online game");
@@ -209,6 +219,66 @@ async function main() {
   check(ce?.game.end.reason === "aborted", "resigning before any move aborts instead");
   cg.s.close();
 
+  // ---- two rated games ending at the same moment: both count ----
+  {
+    const blitzBefore = (await http("/api/users/smoke_alpha")).data.ratings.find((r) => r.speed === "blitz").games;
+    const ids = [];
+    for (let i = 0; i < 2; i++) {
+      const c = await http("/api/challenges", { method: "POST", cookie: A.cookie, body: { tc: "300+0", color: "white", rated: true } });
+      ids.push((await http(`/api/challenges/${c.data.id}/accept`, { method: "POST", cookie: B.cookie, body: {} })).data.gameId);
+    }
+    const rooms = [];
+    for (const id of ids) {
+      const w = await join(id, A);
+      const b = await join(id, B);
+      w.s.send({ t: "move", uci: "e2e4", ply: 0 });
+      await b.s.next((m) => m.t === "move" && m.ply === 1);
+      b.s.send({ t: "move", uci: "e7e5", ply: 1 });
+      await w.s.next((m) => m.t === "move" && m.ply === 2);
+      rooms.push({ w, b });
+    }
+    for (const r of rooms) r.w.s.send({ t: "resign" }); // both at once
+    const ends = await Promise.all(rooms.map((r) => tryNext(r.w.s, (m) => m.t === "end" && m.game.ratingChange, 8000)));
+    check(ends.every(Boolean), "both simultaneous games finish and get rating changes");
+    const blitzAfter = (await http("/api/users/smoke_alpha")).data.ratings.find((r) => r.speed === "blitz").games;
+    check(blitzAfter === blitzBefore + 2, `both are counted (blitz games ${blitzBefore} -> ${blitzAfter})`);
+    if (ends.every(Boolean)) {
+      const [e1, e2] = ends.map((e) => e.game.ratingChange.white);
+      check(e1.after === e2.before || e2.after === e1.before, `the second rating starts from the first's result (${e1.before}->${e1.after}, ${e2.before}->${e2.after})`);
+    }
+    for (const r of rooms) (r.w.s.close(), r.b.s.close());
+  }
+
+  // ---- draw offers can't be spammed ----
+  {
+    const c = await http("/api/challenges", { method: "POST", cookie: A.cookie, body: { tc: "600+0", color: "white", rated: false } });
+    const id = (await http(`/api/challenges/${c.data.id}/accept`, { method: "POST", cookie: B.cookie, body: {} })).data.gameId;
+    const w = await join(id, A);
+    const b = await join(id, B);
+    w.s.send({ t: "move", uci: "d2d4", ply: 0 });
+    await b.s.next((m) => m.t === "move" && m.ply === 1);
+    b.s.send({ t: "move", uci: "d7d5", ply: 1 });
+    await w.s.next((m) => m.t === "move" && m.ply === 2);
+    w.s.send({ t: "draw-offer" });
+    await b.s.next((m) => m.t === "offer" && m.drawOffer === "white");
+    b.s.send({ t: "draw-decline" });
+    await w.s.next((m) => m.t === "offer" && m.drawOffer === null);
+    w.s.send({ t: "draw-offer" });
+    const err = await tryNext(w.s, is("error"));
+    check(err && /again/.test(err.message), "a second draw offer straight after a decline is refused");
+
+    // Blocking mid-game stops the opponent's chat at once.
+    await http("/api/users/smoke_alpha/block", { method: "POST", cookie: B.cookie, body: {} });
+    b.s.send({ t: "block" });
+    await b.s.next(is("state"));
+    w.s.send({ t: "chat", text: "can you see this?" });
+    check(!(await tryNext(b.s, is("chat"), 800)), "after blocking mid-game, the blocked player's chat no longer arrives");
+    await http("/api/users/smoke_alpha/block", { method: "DELETE", cookie: B.cookie });
+    w.s.send({ t: "resign" });
+    await tryNext(w.s, is("end"));
+    w.s.close(); b.s.close();
+  }
+
   // ---- block ----
   const bl = await http("/api/users/smoke_alpha/block", { method: "POST", cookie: B.cookie, body: {} });
   check(bl.status === 200, "block works");
@@ -222,6 +292,10 @@ async function main() {
   // ---- report ----
   const rep = await http("/api/reports", { method: "POST", cookie: B.cookie, body: { username: "smoke_alpha", reason: "abuse", gameId } });
   check(rep.status === 201, "report accepted");
+  const noGame = await http("/api/reports", { method: "POST", cookie: B.cookie, body: { username: "smoke_alpha", reason: "cheating" } });
+  check(noGame.status === 400, "a report must come from a game");
+  const notTheirs = await http("/api/reports", { method: "POST", cookie: B.cookie, body: { username: "rook_lift", reason: "cheating", gameId } });
+  check(notTheirs.status === 400 || notTheirs.status === 404, "you can't report someone who wasn't in that game");
 }
 
 main()

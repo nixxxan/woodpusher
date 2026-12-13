@@ -62,6 +62,20 @@ export function stop(c: ClockState, now: number): ClockState {
   return { ...c, [c.running]: remaining(c, c.running, now), running: null } as ClockState;
 }
 
+/**
+ * Online version of press: the mover's time is charged up to `moveAt`
+ * (their move time minus a little lag credit), but the opponent's clock
+ * starts at `now`, so lag credit never comes out of the opponent's time.
+ */
+export function pressAt(c: ClockState, moveAt: number, now: number): ClockState {
+  if (!c.running) return c;
+  const side = c.running;
+  const other: Color = side === "white" ? "black" : "white";
+  const left = remaining(c, side, moveAt);
+  if (left <= 0) return { ...c, [side]: 0, running: null } as ClockState;
+  return { ...c, [side]: left + c.inc, running: other, since: now } as ClockState;
+}
+
 export function flagged(c: ClockState, now: number): Color | null {
   if (c.running && remaining(c, c.running, now) <= 0) return c.running;
   if (c.white <= 0 && c.running !== "white") return "white";

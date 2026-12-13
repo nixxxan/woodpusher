@@ -87,6 +87,8 @@ export function OnlineSeek({ query }: { query: URLSearchParams }) {
     const w = new WebSocket(`${proto}//${location.host}/api/lobby/ws`);
     ws.current = w;
     w.onopen = () => w.send(JSON.stringify({ t: "seek", tc: key, rated: r }));
+    // Keep the connection from idling out while nobody is around.
+    const keepAlive = setInterval(() => (w.readyState === WebSocket.OPEN ? w.send(JSON.stringify({ t: "ping" })) : clearInterval(keepAlive)), 25_000);
     w.onmessage = (e) => {
       const m = JSON.parse(e.data as string) as LobbyServerMsg;
       if (m.t === "seeking") {
@@ -124,15 +126,15 @@ export function OnlineSeek({ query }: { query: URLSearchParams }) {
   if (!me) return <LoginFirst what="Play online" />;
 
   const waiting = state === "seeking" ? Math.floor((Date.now() - since) / 1000) : 0;
-  const others = Math.max(0, (counts[tc] ?? 0) - (state === "seeking" ? 1 : 0));
+  const others = Math.max(0, (counts[`${tc}/${rated ? "rated" : "casual"}`] ?? 0) - (state === "seeking" ? 1 : 0));
   return (
     <div class="page-narrow online-seek">
       <h1 class="section-title">Play online</h1>
       {state === "seeking" || state === "connecting" ? (
-        <div class="seek-card" aria-live="polite">
+        <div class="seek-card">
           <WaitingPawn />
           <div>
-            <div class="seek-title">
+            <div class="seek-title" role="status">
               Looking for an opponent · {tcName(parseTcKey(tc))} · {rated ? "rated" : "casual"}
             </div>
             <div class="seek-sub">
@@ -253,7 +255,8 @@ export function ChallengePage({ id }: { id: string }) {
         const r = await api<ChallengeOut>(`/api/challenges/${encodeURIComponent(id)}`);
         if (!live) return;
         setC(r);
-        if (r.status === "accepted" && r.gameId) return navigate(`/game/${r.gameId}`, true);
+        // Only the challenger is sent on to the game; anyone else sees "already taken".
+        if (r.mine && r.status === "accepted" && r.gameId) return navigate(`/game/${r.gameId}`, true);
         if (r.status === "open") timer = setTimeout(load, r.mine ? 1500 : 4000) as unknown as number;
       } catch (e) {
         if (live) setError(e instanceof ApiError ? e.message : "Couldn't load the challenge.");
@@ -266,7 +269,7 @@ export function ChallengePage({ id }: { id: string }) {
     };
   }, [id, me?.id]);
 
-  if (error) return <div class="page-narrow"><h1 class="section-title">Challenge</h1><p class="error">{error}</p></div>;
+  if (error) return <div class="page-narrow"><h1 class="section-title">Challenge</h1><p class="error" role="alert">{error}</p></div>;
   if (!c || !known) return <div class="page-narrow" />;
   const tc = parseTcKey(c.tc);
   const desc = `${tcName(tc)} · ${c.rated ? "rated" : "casual"}`;
@@ -277,7 +280,10 @@ export function ChallengePage({ id }: { id: string }) {
       <div class="page-narrow">
         <h1 class="section-title">Challenge</h1>
         <p>This challenge from {c.from} is {c.status === "expired" ? "more than a day old" : c.status === "cancelled" ? "cancelled" : "already taken"}.</p>
-        <a class="btn" href="/play/online">Find another game</a>
+        <div class="btn-row">
+          {c.status === "accepted" && c.gameId && <a class="btn-quiet" href={`/game/${c.gameId}`}>Watch the game</a>}
+          <a class="btn" href="/play/online">Find another game</a>
+        </div>
       </div>
     );
   }
@@ -304,7 +310,7 @@ export function ChallengePage({ id }: { id: string }) {
             {copied ? "Copied" : "Share link"}
           </button>
         </div>
-        <div class="seek-card slim" aria-live="polite">
+        <div class="seek-card slim">
           <WaitingPawn />
           <div class="seek-sub">Waiting… this page moves to the game by itself.</div>
           <button
