@@ -2,6 +2,7 @@ import { useState } from "preact/hooks";
 import { login, signup, ApiError } from "../lib/api";
 import { navigate } from "../lib/router";
 import { checkUsername, checkPassword } from "../../shared/filter";
+import { ReplayBoard, IMMORTAL_GAME } from "../components/ReplayBoard";
 
 export function Auth({ mode, query }: { mode: "login" | "signup"; query: URLSearchParams }) {
   const [username, setUsername] = useState("");
@@ -31,6 +32,7 @@ export function Auth({ mode, query }: { mode: "login" | "signup"; query: URLSear
   }
 
   return (
+    <div class="auth-layout">
     <div class="auth">
       <h1 class="section-title">{isSignup ? "Create an account" : "Log in"}</h1>
       <p class="muted">
@@ -84,6 +86,14 @@ export function Auth({ mode, query }: { mode: "login" | "signup"; query: URLSear
           <>New here? <a href={`/signup${next !== "/" ? `?next=${encodeURIComponent(next)}` : ""}`}>Create an account</a></>
         )}
       </p>
+    </div>
+    <aside class="auth-side" aria-hidden="true">
+      <ReplayBoard
+        pgnMoves={IMMORTAL_GAME}
+        title="London, 1851 — the Immortal Game"
+        caption="Anderssen gives up both rooks, a bishop and his queen, then mates with three minor pieces."
+      />
+    </aside>
     </div>
   );
 }

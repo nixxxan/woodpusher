@@ -666,6 +666,24 @@ body::before {
 .swatch { display: flex; flex-direction: column; align-items: center; gap: 0.35rem; padding: 0.5rem; background: transparent; border: 1px solid var(--rule); border-radius: var(--radius); color: var(--ink-2); font: inherit; font-size: 0.85rem; cursor: pointer; }
 .swatch.on { border-color: var(--brass); color: var(--ink); box-shadow: 0 0 0 1px var(--brass); }
 .swatch-squares { width: 100%; aspect-ratio: 1; border-radius: 2px; background: conic-gradient(var(--d) 0 25%, var(--l) 0 50%, var(--d) 0 75%, var(--l) 0) 0 0 / 50% 50%; }
-@media (max-width: 480px) { .board-swatches { grid-template-columns: repeat(2, 1fr); } }
 .see-all-wrap { display: flex; flex-direction: column; gap: 0.15rem; }
 .see-all-wrap small { font-size: 0.75rem; }
+
+/* auth: the form, with a famous game replaying beside it on wide screens */
+.auth-layout { display: grid; grid-template-columns: minmax(0, 420px); justify-content: center; gap: 4rem; align-items: start; }
+.auth-layout .auth { margin: 1.5rem 0 0; width: 100%; }
+.auth-side { display: none; }
+@media (min-width: 960px) {
+  .auth-layout { grid-template-columns: 420px 340px; }
+  .auth-side { display: block; margin-top: 2.2rem; padding-left: 3rem; border-left: 1px solid var(--rule); }
+}
+
+/* settings: modest swatches, stacked account row on phones */
+.board-swatches { grid-template-columns: repeat(4, minmax(0, 96px)); }
+.swatch { padding: 0.4rem; font-size: 0.8rem; }
+@media (max-width: 480px) {
+  .board-swatches { grid-template-columns: repeat(4, 1fr); gap: 0.4rem; }
+  .swatch { padding: 0.3rem; }
+  .settings-row:has(.btn-row) { flex-direction: column; align-items: flex-start; }
+}
+.settings-row > p { margin: 0; }
