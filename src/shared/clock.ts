@@ -1,0 +1,97 @@
+// Pure chess-clock model. Used by the browser for local games and by the
+// game-room Durable Object as the authoritative clock for online games.
+
+export type Color = "white" | "black";
+
+export interface TimeControl {
+  /** Initial time per side in seconds. 0 = untimed. */
+  initial: number;
+  /** Increment per move in seconds. */
+  increment: number;
+}
+
+export interface ClockState {
+  white: number; // ms remaining, as of `since` for the running side
+  black: number;
+  running: Color | null;
+  since: number; // timestamp (ms) when the running side's clock last started
+  inc: number; // increment in ms
+}
+
+export function newClock(tc: TimeControl): ClockState {
+  return { white: tc.initial * 1000, black: tc.initial * 1000, running: null, since: 0, inc: tc.increment * 1000 };
+}
+
+export function remaining(c: ClockState, side: Color, now: number): number {
+  const base = c[side];
+  if (c.running !== side) return base;
+  return Math.max(0, base - (now - c.since));
+}
+
+/** Start the clock for `side` (first move of the game, or after a pause). */
+export function start(c: ClockState, side: Color, now: number): ClockState {
+  return { ...c, running: side, since: now };
+}
+
+/**
+ * The side whose clock is running completes a move. Deducts the elapsed
+ * time, adds the increment, and starts the opponent's clock.
+ * `addIncrement` is false for the first move of each side (Fischer
+ * increment is still applied after every move in most servers; we follow
+ * that and apply it always unless told otherwise).
+ */
+export function press(c: ClockState, now: number, addIncrement = true): ClockState {
+  if (!c.running) return c;
+  const side = c.running;
+  const other: Color = side === "white" ? "black" : "white";
+  const left = remaining(c, side, now);
+  return {
+    ...c,
+    [side]: left + (addIncrement && left > 0 ? c.inc : 0),
+    running: other,
+    since: now,
+  } as ClockState;
+}
+
+export function stop(c: ClockState, now: number): ClockState {
+  if (!c.running) return c;
+  return { ...c, [c.running]: remaining(c, c.running, now), running: null } as ClockState;
+}
+
+export function flagged(c: ClockState, now: number): Color | null {
+  if (!c.running) return c.white <= 0 ? "white" : c.black <= 0 ? "black" : null;
+  return remaining(c, c.running, now) <= 0 ? c.running : null;
+}
+
+export function formatClock(ms: number): string {
+  if (ms < 0) ms = 0;
+  if (ms < 10_000) {
+    const s = Math.floor(ms / 1000);
+    const t = Math.floor((ms % 1000) / 100);
+    return `0:0${s}.${t}`;
+  }
+  const total = Math.ceil(ms / 1000);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const ss = s.toString().padStart(2, "0");
+  return h > 0 ? `${h}:${m.toString().padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+}
+
+export type Speed = "bullet" | "blitz" | "rapid" | "classical" | "correspondence";
+
+/** Lichess-style speed classification by estimated game duration. */
+export function speedOf(tc: TimeControl): Speed {
+  if (tc.initial === 0 && tc.increment === 0) return "correspondence";
+  const est = tc.initial + 40 * tc.increment;
+  if (est < 180) return "bullet";
+  if (est < 480) return "blitz";
+  if (est < 1500) return "rapid";
+  return "classical";
+}
+
+export function tcLabel(tc: TimeControl): string {
+  if (tc.initial === 0 && tc.increment === 0) return "No clock";
+  const init = tc.initial < 60 ? `${tc.initial}s` : `${tc.initial / 60}`;
+  return `${init}+${tc.increment}`;
+}

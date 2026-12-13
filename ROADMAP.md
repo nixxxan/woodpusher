@@ -1,0 +1,78 @@
+# Woodpusher — Roadmap
+
+A free, open-source (AGPL-3.0) chess site for phones and desktop.
+Hosted on Cloudflare (Worker + static assets, D1, Durable Objects).
+
+Each milestone ends with: unit tests, a browser test pass, phone + desktop
+screenshots with a written critique, a deploy, and a read-only review by
+`agy` whose findings are verified and fixed.
+
+## Stack
+
+| Concern | Choice | Licence |
+|---|---|---|
+| Rules | chess.js | BSD-2 |
+| Board UI | chessground (lichess) | GPL-3.0 |
+| Pieces | cburnett set (Colin M.L. Burnett) | GPL-2.0+ / CC BY-SA 3.0 |
+| Human-like bots | Maia-3 5M via maia3-js + onnxruntime-web | AGPL-3.0 model / MIT JS |
+| Analysis | Stockfish 17 (lite, WASM) | GPL-3.0 |
+| Front end | Preact + TypeScript + Vite | MIT |
+| Server | Cloudflare Worker, D1, Durable Objects | — |
+| Sounds | Freesound recordings, CC0 only | CC0 |
+| Puzzles | Lichess puzzle database | CC0 |
+| Opening names | lichess-org/chess-openings | CC0 |
+
+## Milestone 1 — Play
+- Full rules via chess.js (castling, en passant, promotion, all draw rules).
+- Board with drag and tap-to-move, premoves, legal-move hints, flip.
+- Clocks with increment, low-time warning, flag fall.
+- Move list (SAN), navigation through history, resign/draw/abort.
+- Pass-and-play on one device.
+- Recorded CC0 sounds: move, capture, castle, check, promotion,
+  game start, game end, low time.
+
+## Milestone 2 — Bots
+- 16+ original characters: name, illustrated avatar, personality, Elo.
+- Moves from Maia-3 (5M) in a Web Worker, conditioned on the bot Elo,
+  with the real move history.
+- 600–2600: pure Maia-3 policy sampling.
+- Below 600 (estimate): Maia-3 at 600 with flattened policy (higher
+  temperature) — still the model's own human move distribution, never
+  random Stockfish moves.
+- Above 2600 (estimate): Maia-3 at 2600 proposes its human candidate
+  moves; Stockfish only chooses among those candidates (shallow verify).
+- Chat lines per bot per event (greeting, blunder, capture, check,
+  win, loss, draw...) with a no-repeat picker.
+- Automated bot-vs-bot rating matches in Node; results in RATINGS.md.
+
+## Milestone 3 — Coach and analysis
+- Stockfish game review: eval bar, best move arrows, eval graph.
+- Move labels (best, excellent, good, inaccuracy, mistake, blunder)
+  from win-probability loss; accuracy per side.
+- Coach text built only from engine facts (eval before/after, best
+  line, material, threats found by the engine).
+- Play-with-coach mode: hints and warnings during a bot game.
+
+## Milestone 4 — Accounts
+- Sign up / log in (PBKDF2 hashed passwords, HttpOnly session cookie).
+- Profiles, game history with PGN, Glicko-2 ratings per time control
+  (bullet, blitz, rapid, classical).
+
+## Milestone 5 — Online
+- Matchmaking queue per time control (Durable Object).
+- Friend challenges by link.
+- Game rooms as Durable Objects: server-validated moves, server clocks,
+  reconnect, abandonment handling.
+- Chat with profanity filter, block, report.
+- Basic anti-cheat: move-time statistics, tab-focus reports, rate
+  limits, flagged-account review queue.
+
+## Milestone 6 — More
+- Puzzles from the Lichess database with puzzle rating.
+- Lessons (original text, interactive positions).
+- Openings browser and practice.
+- Friends, leaderboards, clubs, arena tournaments, settings.
+
+## Status
+See the bottom of README.md for the honest list of what is weak or
+unfinished.

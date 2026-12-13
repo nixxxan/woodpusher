@@ -1,0 +1,21 @@
+/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/models/*
+  Cache-Control: public, max-age=2592000
+
+/engine/*
+  Cache-Control: public, max-age=2592000
+
+/ort/*
+  Cache-Control: public, max-age=2592000
+
+/sounds/*
+  Cache-Control: public, max-age=2592000

@@ -1,0 +1,37 @@
+{
+  "name": "woodpusher",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit -p tsconfig.json && vite build",
+    "test": "vitest run",
+    "deploy": "npm run build && wrangler deploy"
+  },
+  "dependencies": {
+    "chess.js": "^1.4.0",
+    "chessground": "^9.2.1",
+    "maia3-js": "^0.2.0",
+    "onnxruntime-web": "^1.31.1",
+    "preact": "^11.3.0",
+    "stockfish": "^19.0.2"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261210.1",
+    "@preact/preset-vite": "^2.10.6",
+    "onnxruntime-node": "^1.31.1",
+    "playwright": "^1.66.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.173.1"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "onnxruntime-node@1.31.1": true,
+    "protobufjs@7.6.6": true,
+    "workerd@1.20261208.1": true
+  }
+}
