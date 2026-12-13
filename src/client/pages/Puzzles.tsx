@@ -380,7 +380,7 @@ export function Puzzles({ query }: { query: URLSearchParams }) {
               </>
             )}
           </div>
-          {phase === "play" && !missed && hint === 0 && <p class="muted small puzzle-small">A hint, a wrong move or a skip counts as a miss for your rating.</p>}
+          {phase === "play" && !missed && hint === 0 && <p class="muted small puzzle-small">Hints, wrong moves and skips count as misses.</p>}
         </section>
 
         <section class="panel pad">

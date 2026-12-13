@@ -62,6 +62,13 @@ export function OnlineGame({ id }: { id: string }) {
   const firstIn = left(g.firstMoveBy);
   const yourMoveFirst = you && !g.end && session.plies.length < 2 && session.turn === you;
 
+  // The opponent's newest chat line, briefly, as a bubble on phones.
+  const lastMsg = g.chat[g.chat.length - 1];
+  const lastSaid =
+    lastMsg && !spectator && lastMsg.from !== you && session.serverNow() - lastMsg.at < 8000
+      ? { id: lastMsg.at, text: lastMsg.text, kind: "bot" }
+      : undefined;
+
   return (
     <GameScreen
       session={session}
@@ -81,9 +88,9 @@ export function OnlineGame({ id }: { id: string }) {
           {g.drawOffer === you && <span class="muted">Draw offered…</span>}
         </>
       }
-      side={
-        <>
-          <section class="panel online-status">
+      say={lastSaid}
+      notice={
+        <div class="game-notice">
             {session.link === "reconnecting" && <p class="warn" role="status">Connection lost. Reconnecting… your clock keeps running on the server.</p>}
             {session.error && <p class="error" role="alert">{session.error}</p>}
             {g.drawOffer && opp && g.drawOffer === opp && !g.end && (
@@ -104,6 +111,11 @@ export function OnlineGame({ id }: { id: string }) {
                 Make your first move within <span aria-live="off">{firstIn}s</span> or the game is aborted.
               </p>
             )}
+        </div>
+      }
+      side={
+        <>
+          <section class="panel online-status">
             {spectator && !g.end && <p class="muted">You're watching. Player chat is private.</p>}
             {g.end && <div role="status"><EndSummary session={session} /></div>}
           </section>

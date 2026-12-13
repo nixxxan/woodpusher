@@ -4,10 +4,16 @@
 //   node scripts/community-ui.mjs http://127.0.0.1:8787 tmp/shots-m6
 import { chromium, devices } from "playwright";
 import fs from "node:fs";
+import { execSync } from "node:child_process";
 
 const [base = "http://127.0.0.1:8787", outDir = "tmp/shots-m6"] = process.argv.slice(2);
 if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(base)) throw new Error("local dev server only");
 fs.mkdirSync(outDir, { recursive: true });
+// Earlier runs leave test clubs behind; an owner may run only 3, and create 5 a day.
+execSync(
+  `npx wrangler d1 execute woodpusher --local --command "DELETE FROM club_members WHERE club_id IN (SELECT id FROM clubs WHERE slug LIKE 'rook-lifters%'); DELETE FROM clubs WHERE slug LIKE 'rook-lifters%'; DELETE FROM throttle WHERE key LIKE 'club-%'"`,
+  { stdio: "ignore" },
+);
 const PASSWORD = "smoke-test-board-42";
 const browser = await chromium.launch({ channel: "msedge" });
 const errors = [];

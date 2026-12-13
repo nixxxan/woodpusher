@@ -68,6 +68,23 @@ function BotPlayInner({ bot, query }: { bot: Bot; query: URLSearchParams }) {
   const you = { name: "You", sub: coach ? "Playing with the coach" : "Casual game" };
   const loading = !maia.ready && !game.error;
 
+  // The newest bot line or coach note, for the phone's speech bubble.
+  const said = useRef({ m: 0, n: 0, say: undefined as { id: number; text: string; kind?: string } | undefined });
+  {
+    const r = said.current;
+    const m = game.messages.length, n = game.coachNotes.length;
+    if (m < r.m || n < r.n) r.say = undefined; // new game
+    if (n > r.n) {
+      const note = game.coachNotes[n - 1];
+      r.say = { id: m + n, text: note.text, kind: "coach " + note.kind };
+    } else if (m > r.m) {
+      const msg = game.messages[m - 1];
+      r.say = msg.from === "system" ? undefined : { id: m + n, text: msg.text, kind: msg.from };
+    }
+    r.m = m;
+    r.n = n;
+  }
+
   return (
     <GameScreen
       session={session}
@@ -83,22 +100,24 @@ function BotPlayInner({ bot, query }: { bot: Bot; query: URLSearchParams }) {
       controls={
         <>
         {coach && (
-          <button class="btn-quiet" disabled={session.turn !== color || game.thinking || !!session.end} onClick={() => game.hint()}>
-            <Icon name="bulb" /> Hint
+          <button class="btn-quiet" aria-label="Hint" disabled={session.turn !== color || game.thinking || !!session.end} onClick={() => game.hint()}>
+            <Icon name="bulb" /> <span class="lbl">Hint</span>
           </button>
         )}
         <button
             class="btn-quiet"
+            aria-label="Take back"
             disabled={!session.plies.slice(session.preloaded).some((p) => p.color === color) || session.turn !== color || game.thinking}
             onClick={() => {
               const n = session.turn === color ? 2 : 1;
               if (session.takeback(n) > 0) game.system("You took back a move.");
             }}
           >
-            <Icon name="undo" /> Take back
+            <Icon name="undo" /> <span class="lbl">Take back</span>
           </button>
         </>
       }
+      say={said.current.say}
       side={
         <>
           {coach && <CoachPanel notes={game.coachNotes} />}

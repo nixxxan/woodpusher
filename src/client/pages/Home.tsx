@@ -67,7 +67,7 @@ export function Home() {
           <div class="play-foot">
             <label class="toggle coach-toggle">
               <input type="checkbox" checked={coach} onChange={toggleCoach} />
-              <span><strong>Play with the coach</strong> — warnings, hints and a comment on every mistake</span>
+              <span><strong>Play with the coach</strong><span class="coach-more"> — warnings, hints and a comment on every mistake</span></span>
             </label>
             <span class="see-all-wrap">
               <a class="see-all" href="/bots">All bots, with their stories →</a>

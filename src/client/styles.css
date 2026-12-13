@@ -963,3 +963,90 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brass); }
 @media (max-width: 760px) {
   .opening-name { font-size: 1.2rem; }
 }
+
+/* ---------- game screen on phones: everything on one screen ---------- */
+.say-bubble { display: none; }
+.game-notice:empty { display: none; }
+.game-notice { padding: 0 0.9rem; border-top: 1px solid var(--rule); }
+.game-notice p, .game-notice .offer { margin: 0.6rem 0; }
+@media (max-width: 900px) {
+  /* No tab bar during a game: the board gets the room. The logo still leads home. */
+  :root:has(.game-layout) { --tabbar: 0px; }
+  body:has(.game-layout) .tabbar { display: none; }
+  /* Two player strips, one row of moves, one row of buttons. */
+  .game-layout { --board-size: min(100vw, calc(100dvh - var(--topbar) - var(--tabbar) - 182px)); }
+  .game-layout:has(.game-notice > *) { --board-size: min(100vw, calc(100dvh - var(--topbar) - var(--tabbar) - 240px)); }
+  .side-panel { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .side-panel > * { grid-column: 1 / -1; order: 3; }
+  .side-panel > .movelist, .side-panel > .movelist-empty { order: 0; }
+  .side-panel > .navbtns { grid-column: 1; order: 1; }
+  .side-panel > .controls { grid-column: 2; order: 2; flex-wrap: nowrap; gap: 0.3rem; padding: 0 0.4rem; }
+  .side-panel:not(:has(> .controls)) > .navbtns { grid-column: 1 / -1; }
+  .controls .btn-quiet { min-height: 34px; padding: 0 0.6rem; }
+  .movelist { min-height: 34px; align-items: center; }
+  .end-panel { padding: 0.6rem; }
+  .end-result { font-size: 1.5rem; }
+  .end-reason { margin-bottom: 0.5rem; }
+  /* The opponent's latest line floats over the top of the board for a few seconds. */
+  .game-board-col { position: relative; }
+  .say-bubble {
+    display: block; position: absolute; z-index: 5; top: 52px; left: 0.6rem; max-width: min(80%, 22rem); margin: 0;
+    padding: 0.4rem 0.7rem; border-radius: 6px; background: var(--paper-2); border: 1px solid var(--panel-edge); color: var(--ink);
+    font-size: 0.88rem; line-height: 1.35; box-shadow: 0 4px 14px rgba(0,0,0,0.45); pointer-events: none;
+    animation: say-fade 6s ease forwards;
+  }
+  .say-bubble::before { content: ""; position: absolute; top: -6px; left: 18px; width: 10px; height: 10px; background: inherit; border-left: 1px solid var(--panel-edge); border-top: 1px solid var(--panel-edge); transform: rotate(45deg); }
+  .say-bubble.coach { border-color: var(--brass); }
+  .say-bubble.coach.warn, .say-bubble.coach.bad { border-color: var(--oxblood); }
+}
+@media (max-width: 520px) {
+  .controls .lbl { display: none; }
+  .confirm .lbl { display: inline; }
+}
+@media (max-width: 420px) {
+  .navbtns button[aria-label="First move"], .navbtns button[aria-label="Last move"] { display: none; }
+}
+@keyframes say-fade { 0% { opacity: 0; transform: translateY(-3px); } 5%, 85% { opacity: 1; transform: none; } 100% { opacity: 0; visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) { .say-bubble { animation-duration: 8s; } }
+
+/* ---------- home and bots on phones: less scrolling ---------- */
+@media (max-width: 760px) {
+  .home { gap: 1rem; }
+  .home-main { gap: 0.8rem; }
+  /* The Opera Game is decoration: on a phone the space goes to playing. */
+  .home-aside { display: none; }
+  .home .panel:not(.play-panel) { padding: 0.8rem 0.85rem 0.85rem; }
+  .home .play-head { margin-bottom: 0.6rem; }
+  .home .section-title { font-size: 1.35rem; }
+  .home .play-head .see-all { margin-top: 0; }
+  /* Time controls in one sideways row instead of a grid. */
+  .home .panel .tc-grid { display: flex; overflow-x: auto; gap: 0.4rem; margin: 0 -0.85rem; padding: 0 0.85rem 0.2rem; scrollbar-width: none; scroll-snap-type: x proximity; }
+  .home .panel .tc-grid::-webkit-scrollbar { display: none; }
+  .home .panel .tc { flex: 0 0 auto; min-width: 4.6rem; padding: 0.45rem 0.6rem; scroll-snap-align: start; }
+  .home .play-foot { margin-top: 0.4rem; }
+  .home .coach-toggle span { font-size: 0.88rem; }
+
+  .bots-page .lede { font-size: 0.9rem; }
+  .band-title { margin: 1.1rem 0 0.4rem; font-size: 0.85rem; }
+  .bot-grid { gap: 0.4rem; }
+  .bot-card { padding: 0.5rem 0.6rem; gap: 0.7rem; align-items: center; }
+  .bot-card .avatar { width: 48px; height: 48px; }
+  .bot-card-text { display: grid; grid-template-columns: auto 1fr; column-gap: 0.5rem; align-items: baseline; }
+  .bot-name { font-size: 1rem; }
+  .bot-tag { grid-column: 1 / -1; font-size: 0.8rem; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
+@media (max-width: 760px) {
+  .puzzle-layout { --board-size: min(100vw - 2px, max(260px, calc(100dvh - var(--topbar) - var(--tabbar) - 178px))); }
+  .puzzle-small { font-size: 0.8rem; margin: 0.3rem 0 0; }
+  .cont { padding: 0.38rem 0.7rem; }
+  .cont-name { font-size: 0.86rem; }
+}
+@media (max-width: 760px) {
+  .home .coach-more { display: none; }
+  .home .bot-face { flex-basis: 64px; padding: 0.3rem 0.1rem; }
+  .home .bot-face .avatar { width: 52px; height: 52px; }
+  .home .bot-strip { margin-top: 0.6rem; }
+  .home .play-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.3rem 1rem; }
+  .home .see-all-wrap { display: flex; gap: 0.6rem; align-items: baseline; }
+  .home .see-all-wrap .see-all { margin-top: 0; }
+}

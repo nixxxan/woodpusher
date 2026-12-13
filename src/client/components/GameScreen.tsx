@@ -23,6 +23,10 @@ export interface GameScreenProps {
   controls?: ComponentChildren;
   /** Panel shown beside the move list (chat, coach). */
   side?: ComponentChildren;
+  /** Shown right under the moves, inside the first screen on a phone (offers, connection trouble). */
+  notice?: ComponentChildren;
+  /** The opponent's latest line, shown as a speech bubble over the board on phones, where the chat is out of view. */
+  say?: { id: number; text: string; kind?: string };
   /** Content shown when the game has ended. */
   endActions?: ComponentChildren;
   shapes?: DrawShape[];
@@ -132,6 +136,7 @@ export function GameScreen(p: GameScreenProps) {
     <div class={"game-layout" + (settings.get().zenMode ? " zen" : "")} onPointerDown={unlockAudio}>
       <div class="game-board-col">
         <div class="strip-top">{strip(top)}</div>
+        {p.say && <p key={p.say.id} class={"say-bubble " + (p.say.kind ?? "")} aria-hidden="true">{p.say.text}</p>}
         <Board
           fen={fen}
           orientation={orientation}
@@ -157,6 +162,7 @@ export function GameScreen(p: GameScreenProps) {
               </button>
             }
           />
+          {p.notice}
           <div class="sr-only" role="status" aria-live="polite">{s.end ? describeEnd(s.end) : ""}</div>
           {s.end ? (
             <div class="end-panel">
@@ -168,8 +174,8 @@ export function GameScreen(p: GameScreenProps) {
             <div class="controls">
               {p.controls}
               {p.allowDrawOffer && (
-                <button class="btn-quiet" onClick={() => p.onDrawOffer?.()}>
-                  <Icon name="half" /> Offer draw
+                <button class="btn-quiet" aria-label="Offer draw" onClick={() => p.onDrawOffer?.()}>
+                  <Icon name="half" /> <span class="lbl">Offer draw</span>
                 </button>
               )}
               {p.spectator || p.hideResign ? null : confirm ? (
@@ -181,13 +187,14 @@ export function GameScreen(p: GameScreenProps) {
               ) : (
                 <button
                   class="btn-quiet"
+                  aria-label={s.played < 2 ? "Abort" : "Resign"}
                   onClick={() => {
                     const c = s.played < 2 ? "abort" : "resign";
                     if (settings.get().confirmResign) setConfirm(c);
                     else act(c);
                   }}
                 >
-                  <Icon name="flag" /> {s.played < 2 ? "Abort" : "Resign"}
+                  <Icon name="flag" /> <span class="lbl">{s.played < 2 ? "Abort" : "Resign"}</span>
                 </button>
               )}
             </div>
