@@ -8,7 +8,7 @@
     "directory": "dist/client",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/assets/*", "/puzzles/*"]
+    "run_worker_first": ["/api/*", "/assets/*", "/puzzles/*", "/models/*", "/engine/*", "/ort/*", "/sounds/*", "/openings/*"]
   },
   "d1_databases": [
     { "binding": "DB", "database_name": "woodpusher", "database_id": "fef20b92-c44e-4a55-8139-ac969c3da64c", "migrations_dir": "migrations" }

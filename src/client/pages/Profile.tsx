@@ -23,6 +23,7 @@ interface ProfileData {
   games: GameRow[];
   counts: { games: number; rated: number };
   friend: "none" | "friends" | "incoming" | "outgoing" | null;
+  blockedByMe?: boolean;
 }
 
 const SPEED_LABEL: Record<string, string> = { bullet: "Bullet", blitz: "Blitz", rapid: "Rapid", classical: "Classical", correspondence: "Untimed", puzzle: "Puzzles" };
@@ -53,7 +54,7 @@ export function Profile({ name }: { name: string }) {
     return () => {
       live = false;
     };
-  }, [name]);
+  }, [name, me?.id]);
 
   if (error) return <div class="empty-state"><h1>{error}</h1><p><a href="/">Back to the start</a></p></div>;
   if (!data) return <p class="muted">Loading…</p>;
@@ -93,7 +94,7 @@ export function Profile({ name }: { name: string }) {
           {data.user.bio && <p class="profile-bio">{data.user.bio}</p>}
         </div>
         {mine && <a class="btn-quiet" href="/settings#account">Edit profile</a>}
-        {!mine && me && data.friend && <FriendButton name={data.user.username} status={data.friend} onChange={(friend) => setData({ ...data, friend })} />}
+        {!mine && me && data.friend && !data.blockedByMe && <FriendButton name={data.user.username} status={data.friend} onChange={(friend) => setData({ ...data, friend })} />}
       </header>
 
       <section>

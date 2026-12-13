@@ -528,7 +528,7 @@ body::before {
 .coach-panel { padding: 0; overflow: hidden; }
 .coach-head { display: flex; align-items: center; gap: 0.7rem; padding: 0.8rem 1rem; border-bottom: 1px solid var(--rule); }
 .coach-mark { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 3px; background: var(--oxblood); color: #f2e7d3; flex: none; }
-.coach-title { font-family: var(--serif); font-weight: 600; font-size: 1.1rem; }
+.coach-title { font-family: var(--serif); font-weight: 600; font-size: 1.1rem; margin: 0; line-height: 1.3; }
 .coach-sub { font-size: 0.82rem; color: var(--ink-3); }
 .coach-body { padding: 0.8rem 1rem; min-height: 6.5rem; line-height: 1.55; }
 .coach-body p { margin: 0 0 0.5rem; }

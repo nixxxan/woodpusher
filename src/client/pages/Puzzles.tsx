@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { DrawShape } from "chessground/draw";
 import { Board } from "../components/Board";
-import { parsePuzzle, PuzzleRun, PRACTICE_THEMES, themeName, PUZZLE_RD, type Puzzle, type PuzzleRow } from "../../shared/puzzle";
+import { pickPuzzle, PuzzleRun, PRACTICE_THEMES, themeName, PUZZLE_RD, DIFFICULTY_OFFSET as DIFFICULTY, type Difficulty, type Puzzle, type PuzzleIndex, type PuzzleRow } from "../../shared/puzzle";
 import { rate, DEFAULT_GLICKO, isProvisional, type Glicko } from "../../shared/glicko2";
 import { parseUci, START_FEN } from "../../shared/game";
 import { playMoveSound } from "../lib/sound";
@@ -10,17 +10,33 @@ import { useMe, meKnown } from "../lib/me";
 import { navigate } from "../lib/router";
 import { radioProps } from "../lib/a11y";
 
-// ---------- puzzle files ----------
+// ---------- puzzle files (guests pick in the browser) ----------
 
-let index: Promise<{ bands: { band: number; count: number }[] }> | null = null;
+let index: Promise<PuzzleIndex> | null = null;
 const bandCache = new Map<number, Promise<PuzzleRow[]>>();
 function loadIndex() {
-  return (index ??= fetch("/puzzles/index.json").then((r) => r.json()));
+  return (index ??= fetch("/puzzles/index.json")
+    .then((r) => {
+      if (!r.ok) throw new Error("index " + r.status);
+      return r.json() as Promise<PuzzleIndex>;
+    })
+    .catch((e) => {
+      index = null; // try again next time
+      throw e;
+    }));
 }
 function loadBand(band: number) {
   let p = bandCache.get(band);
   if (!p) {
-    p = fetch(`/puzzles/b${band}.json`).then((r) => (r.ok ? r.json() : []));
+    p = fetch(`/puzzles/b${band}.json`)
+      .then((r) => {
+        if (!r.ok) throw new Error("band " + r.status);
+        return r.json() as Promise<PuzzleRow[]>;
+      })
+      .catch((e) => {
+        bandCache.delete(band);
+        throw e;
+      });
     bandCache.set(band, p);
   }
   return p;
@@ -30,6 +46,13 @@ function loadBand(band: number) {
 
 const SEEN_KEY = "wp-puzzles-seen";
 const GUEST_KEY = "wp-puzzle-rating";
+function store(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Storage full or blocked: the result still counts for this visit.
+  }
+}
 function seen(): Set<string> {
   try {
     return new Set(JSON.parse(localStorage.getItem(SEEN_KEY) ?? "[]"));
@@ -38,8 +61,7 @@ function seen(): Set<string> {
   }
 }
 function markSeen(id: string) {
-  const list = [...seen(), id].slice(-5000);
-  localStorage.setItem(SEEN_KEY, JSON.stringify(list));
+  store(SEEN_KEY, [...seen(), id].slice(-5000));
 }
 interface GuestRating extends Glicko {
   games: number;
@@ -51,27 +73,6 @@ function guestRating(): GuestRating {
     if (g && typeof g.rating === "number") return g;
   } catch {}
   return { ...DEFAULT_GLICKO, games: 0, wins: 0 };
-}
-
-const DIFFICULTY = { easier: -300, normal: 0, harder: 300 } as const;
-type Difficulty = keyof typeof DIFFICULTY;
-
-/** A random unseen puzzle near the target rating, optionally with a theme. */
-async function pickPuzzle(target: number, theme: string | null, avoid: Set<string>): Promise<Puzzle | null> {
-  const { bands } = await loadIndex();
-  const have = bands.map((b) => b.band);
-  const t = Math.max(have[0], Math.min(have[have.length - 1] + 99, target));
-  // Nearest bands first, widening until something fits.
-  const order = [...have].sort((a, b) => Math.abs(a + 50 - t) - Math.abs(b + 50 - t));
-  for (let spread = 150; spread <= 1500; spread += 250) {
-    for (const band of order) {
-      if (Math.abs(band + 50 - t) > spread + 50) continue;
-      const rows = await loadBand(band);
-      const fits = rows.filter((r) => !avoid.has(r[0]) && Math.abs(r[3] - t) <= spread && (!theme || r[4].split(" ").includes(theme)));
-      if (fits.length) return parsePuzzle(fits[Math.floor(Math.random() * fits.length)], band);
-    }
-  }
-  return null;
 }
 
 /** Tags about length or margin, not the idea: not worth showing. */
@@ -90,7 +91,8 @@ interface ResultInfo {
 
 export function Puzzles({ query }: { query: URLSearchParams }) {
   const me = useMe();
-  const theme = query.get("theme");
+  const qTheme = query.get("theme");
+  const theme = qTheme && PRACTICE_THEMES.includes(qTheme) ? qTheme : null;
   const diff = (query.get("difficulty") as Difficulty) in DIFFICULTY ? (query.get("difficulty") as Difficulty) : "normal";
   const [guest, setGuest] = useState(guestRating);
   const myRating = me ? (me.ratings.puzzle?.rating ?? 1500) : Math.round(guest.rating);
@@ -107,14 +109,32 @@ export function Puzzles({ query }: { query: URLSearchParams }) {
   const [result, setResult] = useState<ResultInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [streak, setStreak] = useState(0);
+  const [animating, setAnimating] = useState(false);
   const reported = useRef(false);
+  /** The solver's moves so far, sent with a win for the server to check. */
+  const played = useRef<string[]>([]);
+  /** Bumped for every new puzzle; late answers for an older one are dropped. */
+  const seq = useRef(0);
   const timers = useRef<number[]>([]);
   const later = (fn: () => void, ms: number) => void timers.current.push(window.setTimeout(fn, ms));
-  useEffect(() => () => timers.current.forEach(clearTimeout), []);
-
-  const next = async () => {
+  const stopTimers = () => {
     timers.current.forEach(clearTimeout);
     timers.current = [];
+    setAnimating(false);
+  };
+  useEffect(
+    () => () => {
+      seq.current++;
+      timers.current.forEach(clearTimeout);
+    },
+    [],
+  );
+
+  const next = async () => {
+    // Skipping a puzzle you've started counts as a miss.
+    if (phase === "play" && puzzle && !reported.current) void report(false);
+    stopTimers();
+    const mine = ++seq.current;
     setPhase("loading");
     setNote(null);
     setResult(null);
@@ -122,21 +142,38 @@ export function Puzzles({ query }: { query: URLSearchParams }) {
     setHint(0);
     setError(null);
     reported.current = false;
-    const avoid = seen();
-    if (puzzle) avoid.add(puzzle.id);
-    const p = await pickPuzzle(myRating + DIFFICULTY[diff], theme, avoid).catch(() => null);
+    played.current = [];
+    let p: Puzzle | null = null;
+    try {
+      if (me) {
+        // Signed in: the server chooses, so ratings can't be farmed on hand-picked puzzles.
+        p = (await api<{ puzzle: Puzzle }>("/api/puzzles/next", { method: "POST", body: { difficulty: diff, theme } })).puzzle;
+      } else {
+        const avoid = seen();
+        if (puzzle) avoid.add(puzzle.id);
+        p = await pickPuzzle(await loadIndex(), loadBand, myRating + DIFFICULTY[diff], theme, avoid);
+      }
+    } catch (e) {
+      if (mine !== seq.current) return;
+      if (!(e instanceof ApiError && e.status === 404)) {
+        setError(e instanceof ApiError ? e.message : "Couldn't load a puzzle. Check your connection.");
+      }
+    }
+    if (mine !== seq.current) return; // the page moved on meanwhile
     if (!p) {
       setPhase("empty");
       return;
     }
     const r = new PuzzleRun(p);
     run.current = r;
+
     setPuzzle(p);
     setFen(p.fen);
     setLastMove(undefined);
     setPhase("intro");
     // The opponent's move that sets the puzzle up.
     later(() => {
+      if (r !== run.current) return;
       const m = r.start();
       if (!m) return;
       playMoveSound(m, r.chess.inCheck());
@@ -157,21 +194,25 @@ export function Puzzles({ query }: { query: URLSearchParams }) {
     const p = puzzle;
     if (!p || reported.current) return;
     reported.current = true;
+    const mine = seq.current;
     markSeen(p.id);
     setStreak((s) => (win ? s + 1 : 0));
     if (me) {
       try {
-        const r = await api<ResultInfo>(`/api/puzzles/${encodeURIComponent(p.id)}/result`, { method: "POST", body: { band: p.band, win } });
-        setResult(r);
+        const r = await api<ResultInfo>(`/api/puzzles/${encodeURIComponent(p.id)}/result`, {
+          method: "POST",
+          body: { win, moves: win ? played.current : [] },
+        });
         void loadMe(true);
+        if (mine === seq.current) setResult(r);
       } catch (e) {
-        setError(e instanceof ApiError ? e.message : "Couldn't save the result.");
+        if (mine === seq.current) setError(e instanceof ApiError ? e.message : "Couldn't save the result.");
       }
     } else {
       const g = guestRating();
       const after = rate(g, [{ opponent: { rating: p.rating, rd: PUZZLE_RD, vol: 0.06 }, score: win ? 1 : 0 }]);
       const stored: GuestRating = { ...after, games: g.games + 1, wins: g.wins + (win ? 1 : 0) };
-      localStorage.setItem(GUEST_KEY, JSON.stringify(stored));
+      store(GUEST_KEY, stored);
       setGuest(stored);
       setResult({ before: Math.round(g.rating), after: Math.round(after.rating), rated: true, puzzleRating: p.rating });
     }
@@ -179,7 +220,7 @@ export function Puzzles({ query }: { query: URLSearchParams }) {
 
   const onMove = (uci: string): boolean => {
     const r = run.current;
-    if (!r || phase !== "play") return false;
+    if (!r || phase !== "play" || animating) return false;
     const step = r.play(uci);
     if (step.kind !== "correct") {
       setMissed(true);
@@ -188,13 +229,16 @@ export function Puzzles({ query }: { query: URLSearchParams }) {
       return false;
     }
     setHint(0);
+    played.current.push(uci);
     playMoveSound(step.move, r.chess.inCheck() && !step.reply);
     if (step.reply) {
       // Show our move, then the reply a moment later.
       setFen(fenAfter(r, 1));
       setLastMove([step.move.from, step.move.to]);
       const reply = step.reply;
+      setAnimating(true);
       later(() => {
+        setAnimating(false);
         playMoveSound(reply, r.chess.inCheck());
         setFen(r.chess.fen());
         setLastMove([reply.from, reply.to]);
@@ -216,6 +260,7 @@ export function Puzzles({ query }: { query: URLSearchParams }) {
   const showSolution = () => {
     const r = run.current;
     if (!r || phase !== "play") return;
+    stopTimers(); // a pending reply is already on r.chess
     setMissed(true);
     void report(false);
     setPhase("shown");
@@ -234,7 +279,7 @@ export function Puzzles({ query }: { query: URLSearchParams }) {
   };
 
   const giveHint = () => {
-    if (phase !== "play") return;
+    if (phase !== "play" || animating) return;
     if (!missed) {
       setMissed(true);
       void report(false);
@@ -244,7 +289,7 @@ export function Puzzles({ query }: { query: URLSearchParams }) {
 
   const shapes: DrawShape[] = [];
   const want = run.current?.expected();
-  if (want && phase === "play" && hint > 0) {
+  if (want && phase === "play" && !animating && hint > 0) {
     const { from, to } = parseUci(want);
     shapes.push(hint === 1 ? { orig: from as never, brush: "yellow" } : { orig: from as never, dest: to as never, brush: "yellow" });
   }
@@ -281,9 +326,9 @@ export function Puzzles({ query }: { query: URLSearchParams }) {
           <div class="puzzle-head">
             <span class={"puzzle-turn " + solver} aria-hidden="true" />
             <div>
-              <div class="coach-title">
+              <h1 class="coach-title">
                 {phase === "loading" ? "Finding a puzzle…" : phase === "empty" ? "No puzzle found" : finished ? (phase === "solved" && !missed ? "Solved" : "Puzzle over") : "Your turn"}
-              </div>
+              </h1>
               <div class="coach-sub">
                 {phase === "empty"
                   ? "Try another theme or difficulty."
@@ -327,15 +372,15 @@ export function Puzzles({ query }: { query: URLSearchParams }) {
               </>
             ) : (
               <>
-                <button class="btn-quiet" disabled={phase !== "play" || hint >= 2} onClick={giveHint} title="A hint counts as a miss">
+                <button class="btn-quiet" disabled={phase !== "play" || animating || hint >= 2} onClick={giveHint} title="A hint counts as a miss">
                   {hint === 0 ? "Hint" : "Show the move"}
                 </button>
                 <button class="btn-quiet" disabled={phase !== "play"} onClick={showSolution}>Show solution</button>
-                <button class="btn-quiet" disabled={phase === "loading"} onClick={() => void next()}>Skip</button>
+                <button class="btn-quiet" disabled={phase === "loading"} onClick={() => void next()} title="Skipping counts as a miss">Skip</button>
               </>
             )}
           </div>
-          {phase === "play" && !missed && hint === 0 && <p class="muted small puzzle-small">A hint or a wrong move counts as a miss for your rating.</p>}
+          {phase === "play" && !missed && hint === 0 && <p class="muted small puzzle-small">A hint, a wrong move or a skip counts as a miss for your rating.</p>}
         </section>
 
         <section class="panel pad">

@@ -15,7 +15,7 @@ const PASSWORD = "smoke-test-board-42";
 // Reset the local hourly challenge limit, which repeated runs use up.
 {
   const { execSync } = await import("node:child_process");
-  execSync(`npx wrangler d1 execute woodpusher --local --command "DELETE FROM throttle WHERE key LIKE 'challenge:%'"`, { stdio: "ignore" });
+  execSync(`npx wrangler d1 execute woodpusher --local --command "DELETE FROM throttle WHERE key LIKE 'challenge:%' OR key LIKE 'report:%'"`, { stdio: "ignore" });
 }
 
 let failures = 0;

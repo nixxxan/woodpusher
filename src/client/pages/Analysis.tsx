@@ -8,7 +8,7 @@ import { localGames, type LocalGame } from "../lib/history";
 import { stockfish } from "../engine/engines";
 import { runReview, fensOf, type PositionInfo, type Review } from "../lib/reviewrun";
 import { LABEL_GLYPH, LABEL_TEXT, reviewSummary, numberedLine, sanLine, type Label } from "../../shared/review";
-import { START_FEN, parseUci, tryUci } from "../../shared/game";
+import { START_FEN, parseUci, uciOf, tryUci } from "../../shared/game";
 import { navigate } from "../lib/router";
 import { api, ApiError } from "../lib/api";
 import { useMe } from "../lib/me";
@@ -100,8 +100,13 @@ function fromFen(q: URLSearchParams): Source | null {
   if (!fen) return null;
   try {
     const c = new Chess(fen);
-    const ucis = (q.get("moves") ?? "").split(",").filter((u) => /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(u));
-    for (const u of ucis) if (!tryUci(c, u)) return null;
+    const raw = q.get("moves") ?? "";
+    const ucis = raw ? raw.split(",") : [];
+    // Every move must be legal and written exactly as the engine expects.
+    for (const u of ucis) {
+      const m = tryUci(c, u);
+      if (!m || uciOf(m) !== u) return null;
+    }
     const side = q.get("side") === "black" ? "black" : "white";
     return { id: "fen-" + fen + ucis.join(""), title: q.get("title")?.slice(0, 80) || "Position", startFen: fen, ucis, you: side, youKnown: q.has("side"), white: "White", black: "Black", result: "*" };
   } catch {
@@ -338,7 +343,7 @@ function AnalysisBoard({ source, onClose }: { source: Source; onClose: () => voi
             <span class="eval-num">{formatScore(pos?.score, whiteToMove) || "…"}</span>
             <span class="pv">{bestLine || (pos ? "Game over" : "")}</span>
           </div>
-          <MoveList moves={rows} current={ply} onSelect={setPly} />
+          <MoveList moves={rows} current={ply} onSelect={setPly} startFen={source.startFen} />
           <NavButtons
             ply={ply}
             max={total}

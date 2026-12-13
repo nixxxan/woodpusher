@@ -103,3 +103,51 @@ export const themeName = (t: string) => THEME_NAMES[t] ?? t.replace(/([A-Z])/g, 
 
 /** The fixed deviation used for a puzzle's own rating in Glicko-2 updates. */
 export const PUZZLE_RD = 75;
+
+export interface PuzzleIndex {
+  bands: { band: number; count: number }[];
+}
+
+/**
+ * A random puzzle near `target` that isn't in `avoid`, optionally with a
+ * theme: nearest bands first, widening until something fits. Used by the
+ * server for signed-in players and by the browser for guests.
+ */
+export async function pickPuzzle(
+  index: PuzzleIndex,
+  loadBand: (band: number) => Promise<PuzzleRow[]>,
+  target: number,
+  theme: string | null,
+  avoid: Set<string>,
+): Promise<Puzzle | null> {
+  const have = index.bands.map((b) => b.band).filter((b) => Number.isFinite(b));
+  if (!have.length) return null;
+  const t = Math.max(have[0], Math.min(have[have.length - 1] + 99, target));
+  const order = [...have].sort((a, b) => Math.abs(a + 50 - t) - Math.abs(b + 50 - t));
+  for (let spread = 150; spread <= 1500; spread += 250) {
+    for (const band of order) {
+      if (Math.abs(band + 50 - t) > spread + 50) continue;
+      const rows = await loadBand(band);
+      const fits = rows.filter((r) => !avoid.has(r[0]) && Math.abs(r[3] - t) <= spread && (!theme || r[4].split(" ").includes(theme)));
+      if (fits.length) return parsePuzzle(fits[Math.floor(Math.random() * fits.length)], band);
+    }
+  }
+  return null;
+}
+
+/** Replay a claimed solution: true only if every move is right and the puzzle ends. */
+export function checkSolution(p: Puzzle, moves: string[]): boolean {
+  const run = new PuzzleRun(p);
+  if (!run.start()) return false;
+  for (const u of moves) {
+    if (typeof u !== "string" || run.done) return false;
+    if (run.play(u).kind !== "correct") return false;
+  }
+  return run.done;
+}
+
+/** How many moves the solver makes in a puzzle. */
+export const solverMoves = (p: Puzzle) => Math.floor(p.moves.length / 2);
+
+export const DIFFICULTY_OFFSET = { easier: -300, normal: 0, harder: 300 } as const;
+export type Difficulty = keyof typeof DIFFICULTY_OFFSET;

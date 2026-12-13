@@ -74,10 +74,27 @@ async function createArena(env: Env, a: ArenaInit, createdBy: string | null) {
   )
     .bind(a.id, a.name, a.tc, a.rated ? 1 : 0, a.startsAt, a.minutes, createdBy, a.clubId, Date.now())
     .run();
-  const res = await env.ARENA.get(env.ARENA.idFromName(a.id)).fetch("https://arena/init", { method: "POST", body: JSON.stringify(a) });
-  if (!res.ok && res.status !== 409) {
+  let ok = false;
+  try {
+    const res = await env.ARENA.get(env.ARENA.idFromName(a.id)).fetch("https://arena/init", { method: "POST", body: JSON.stringify(a) });
+    await res.body?.cancel();
+    ok = res.ok || res.status === 409;
+  } catch (e) {
+    console.error("arena init", a.id, e);
+  }
+  if (!ok) {
     await env.DB.prepare("DELETE FROM tournaments WHERE id = ?").bind(a.id).run();
     fail(500, "Couldn't create the tournament.");
+  }
+}
+
+/** Tell a tournament's Durable Object something; errors are logged, not thrown. */
+async function tellArena(env: Env, id: string, path: string, body: unknown) {
+  try {
+    const res = await env.ARENA.get(env.ARENA.idFromName(id)).fetch("https://arena" + path, { method: "POST", body: JSON.stringify(body) });
+    await res.body?.cancel();
+  } catch (e) {
+    console.error("arena", path, id, e);
   }
 }
 
@@ -112,17 +129,17 @@ export function registerCommunity(route: Route) {
 
   route("GET", "/api/friends", async (req, env) => {
     const u = await requireUser(env, req);
-    const rows = await env.DB.prepare(
-      `SELECT f.status, f.requested_by, o.username, o.seen_at FROM friendships f
-       JOIN users o ON o.id = CASE WHEN f.user_a = ?1 THEN f.user_b ELSE f.user_a END
-       WHERE (f.user_a = ?1 OR f.user_b = ?1) AND o.disabled = 0
-       ORDER BY o.seen_at DESC LIMIT 500`,
-    )
-      .bind(u.id)
-      .all<{ status: string; requested_by: string; username: string; seen_at: number }>();
+    const q = (status: string, limit: number) =>
+      env.DB.prepare(
+        `SELECT f.status, f.requested_by, o.username, o.seen_at FROM friendships f
+         JOIN users o ON o.id = CASE WHEN f.user_a = ?1 THEN f.user_b ELSE f.user_a END
+         WHERE (f.user_a = ?1 OR f.user_b = ?1) AND f.status = '${status}' AND o.disabled = 0
+         ORDER BY ${status === "accepted" ? "o.seen_at DESC" : "f.created_at DESC"} LIMIT ${limit}`,
+      ).bind(u.id);
+    const [accepted, pending] = await env.DB.batch<{ status: string; requested_by: string; username: string; seen_at: number }>([q("accepted", 500), q("pending", 200)]);
     const now = Date.now();
     const out = { friends: [] as { name: string; seenAt: number; online: boolean }[], incoming: [] as string[], outgoing: [] as string[] };
-    for (const r of rows.results) {
+    for (const r of [...accepted.results, ...pending.results]) {
       if (r.status === "accepted") out.friends.push({ name: r.username, seenAt: r.seen_at, online: now - r.seen_at < ONLINE_MS });
       else if (r.requested_by === u.id) out.outgoing.push(r.username);
       else out.incoming.push(r.username);
@@ -140,20 +157,30 @@ export function registerCommunity(route: Route) {
     )
       .bind(u.id, other.id)
       .first();
-    if (blocked) fail(403, "You can't add this player.");
-    const status = await friendStatus(env, u.id, other.id);
+    // A block on either side looks like a sent request (which never arrives),
+    // so nobody can find out who has blocked them.
+    if (blocked) return json({ status: "outgoing" });
     const [a, b] = pairKey(u.id, other.id);
-    if (status === "incoming") {
-      await env.DB.prepare("UPDATE friendships SET status = 'accepted' WHERE user_a = ? AND user_b = ?").bind(a, b).run();
-      return json({ status: "friends" });
-    }
-    if (status !== "none") return json({ status });
-    const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM friendships WHERE user_a = ?1 OR user_b = ?1").bind(u.id).first<{ n: number }>();
-    if ((count?.n ?? 0) >= 500) fail(400, "You have 500 friends and requests already.");
-    await env.DB.prepare("INSERT OR IGNORE INTO friendships (user_a, user_b, requested_by, status, created_at) VALUES (?, ?, ?, 'pending', ?)")
-      .bind(a, b, u.id, Date.now())
+    // Their request to me becomes a friendship.
+    const acc = await env.DB.prepare("UPDATE friendships SET status = 'accepted' WHERE user_a = ? AND user_b = ? AND status = 'pending' AND requested_by = ?")
+      .bind(a, b, other.id)
       .run();
-    return json({ status: "outgoing" });
+    if (acc.meta.changes) return json({ status: "friends" });
+    if ((await friendStatus(env, u.id, other.id)) === "none") {
+      // Only my friends and my own requests count toward my limit.
+      const count = await env.DB.prepare(
+        "SELECT COUNT(*) AS n FROM friendships WHERE (user_a = ?1 OR user_b = ?1) AND (status = 'accepted' OR requested_by = ?1)",
+      )
+        .bind(u.id)
+        .first<{ n: number }>();
+      if ((count?.n ?? 0) >= 500) fail(400, "You have 500 friends and requests already.");
+      await env.DB.prepare("INSERT OR IGNORE INTO friendships (user_a, user_b, requested_by, status, created_at) VALUES (?, ?, ?, 'pending', ?)")
+        .bind(a, b, u.id, Date.now())
+        .run();
+      // Both asked at once: theirs got in first, so accept it.
+      await env.DB.prepare("UPDATE friendships SET status = 'accepted' WHERE user_a = ? AND user_b = ? AND status = 'pending' AND requested_by = ?").bind(a, b, other.id).run();
+    }
+    return json({ status: await friendStatus(env, u.id, other.id) });
   });
 
   route("DELETE", "/api/users/:name/friend", async (req, env, p) => {
@@ -193,13 +220,18 @@ export function registerCommunity(route: Route) {
     const owned = await env.DB.prepare("SELECT COUNT(*) AS n FROM clubs WHERE owner_id = ?").bind(u.id).first<{ n: number }>();
     if ((owned?.n ?? 0) >= 3) fail(400, "You can run up to 3 clubs.");
     let slug = name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || "club";
-    if (await env.DB.prepare("SELECT 1 FROM clubs WHERE slug = ?").bind(slug).first()) slug = `${slug}-${randomId(3).toLowerCase().replace(/[^a-z0-9]/g, "")}`;
+    if (await env.DB.prepare("SELECT 1 FROM clubs WHERE slug = ?").bind(slug).first()) slug = `${slug}-${Math.random().toString(36).slice(2, 7).padEnd(5, "0")}`;
     const id = randomId(9);
     const now = Date.now();
-    await env.DB.batch([
-      env.DB.prepare("INSERT INTO clubs (id, slug, name, description, owner_id, members, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)").bind(id, slug, name, description, u.id, now),
-      env.DB.prepare("INSERT INTO club_members (club_id, user_id, role, joined_at) VALUES (?, ?, 'owner', ?)").bind(id, u.id, now),
-    ]);
+    try {
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO clubs (id, slug, name, description, owner_id, members, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)").bind(id, slug, name, description, u.id, now),
+        env.DB.prepare("INSERT INTO club_members (club_id, user_id, role, joined_at) VALUES (?, ?, 'owner', ?)").bind(id, u.id, now),
+      ]);
+    } catch (e) {
+      if (/UNIQUE/i.test(String((e as Error)?.message))) fail(409, "A club with that name was just made. Try again.");
+      throw e;
+    }
     return json({ slug }, { status: 201 });
   });
 
@@ -247,6 +279,8 @@ export function registerCommunity(route: Route) {
     const u = await requireUser(env, req);
     const c = await clubBySlug(env, p.slug);
     if (c.owner_id !== u.id) fail(403, "Only the club's owner can close it.");
+    const open = await env.DB.prepare("SELECT id FROM tournaments WHERE club_id = ? AND status != 'finished'").bind(c.id).all<{ id: string }>();
+    await Promise.all(open.results.map((t) => tellArena(env, t.id, "/cancel", {})));
     await env.DB.prepare("DELETE FROM clubs WHERE id = ?").bind(c.id).run();
     return json({ ok: true });
   });
@@ -272,6 +306,9 @@ export function registerCommunity(route: Route) {
       env.DB.prepare("DELETE FROM club_members WHERE club_id = ? AND user_id = ?").bind(c.id, target.id),
       env.DB.prepare("UPDATE clubs SET members = (SELECT COUNT(*) FROM club_members WHERE club_id = ?1) WHERE id = ?1").bind(c.id),
     ]);
+    // Out of the club means out of its tournaments.
+    const open = await env.DB.prepare("SELECT id FROM tournaments WHERE club_id = ? AND status != 'finished'").bind(c.id).all<{ id: string }>();
+    await Promise.all(open.results.map((t) => tellArena(env, t.id, "/withdraw", { userId: target.id })));
     return json({ ok: true });
   });
 
@@ -333,7 +370,9 @@ export function registerCommunity(route: Route) {
   });
 
   async function tournamentRow(env: Env, id: string) {
-    const t = await env.DB.prepare("SELECT id, club_id, created_by FROM tournaments WHERE id = ?").bind(decodeParam(id)).first<{ id: string; club_id: string | null; created_by: string | null }>();
+    const t = await env.DB.prepare("SELECT id, tc, club_id, created_by FROM tournaments WHERE id = ?")
+      .bind(decodeParam(id))
+      .first<{ id: string; tc: string; club_id: string | null; created_by: string | null }>();
     if (!t) fail(404, "No such tournament.");
     return t;
   }
@@ -342,16 +381,19 @@ export function registerCommunity(route: Route) {
   route("GET", "/api/tournaments/:id", async (req, env, p) => {
     const t = await tournamentRow(env, p.id);
     const viewer = await currentUser(env, req);
-    const res = await arena(env, t.id).fetch("https://arena/state", { method: "POST", body: JSON.stringify({ userId: viewer?.id ?? null }) });
-    if (!res.ok) fail(404, "No such tournament.");
-    const state = (await res.json()) as Record<string, unknown>;
     let club = null;
     let canJoin = !!viewer;
     if (t.club_id) {
-      const c = await env.DB.prepare("SELECT slug, name FROM clubs WHERE id = ?").bind(t.club_id).first<{ slug: string; name: string }>();
-      club = c;
+      club = await env.DB.prepare("SELECT slug, name FROM clubs WHERE id = ?").bind(t.club_id).first<{ slug: string; name: string }>();
       canJoin = !!viewer && !!(await roleIn(env, t.club_id, viewer.id));
     }
+    // Viewing the page checks the player in for pairing, if they may play.
+    const res = await arena(env, t.id).fetch("https://arena/state", { method: "POST", body: JSON.stringify({ userId: viewer?.id ?? null, checkIn: canJoin }) });
+    if (!res.ok) {
+      await res.body?.cancel();
+      fail(404, "No such tournament.");
+    }
+    const state = (await res.json()) as Record<string, unknown>;
     return json({ ...state, club, canJoin });
   });
 
@@ -360,17 +402,20 @@ export function registerCommunity(route: Route) {
     await throttle(env, "tourney-join:" + u.id, 60, 3_600_000);
     const t = await tournamentRow(env, p.id);
     if (t.club_id && !(await roleIn(env, t.club_id, u.id))) fail(403, "This tournament is for club members.");
-    const info = await env.DB.prepare("SELECT tc FROM tournaments WHERE id = ?").bind(t.id).first<{ tc: string }>();
-    const player = await playerRef(env, { id: u.id, username: u.username }, speedOf(parseTcKey(info!.tc)!));
-    const res = await arena(env, t.id).fetch("https://arena/join", { method: "POST", body: JSON.stringify({ player }) });
-    if (!res.ok) fail(res.status, ((await res.json()) as { error?: string }).error ?? "Couldn't join.");
+    const player = await playerRef(env, { id: u.id, username: u.username }, speedOf(parseTcKey(t.tc)!));
+    // Players under fair-play review are only paired with each other.
+    const res = await arena(env, t.id).fetch("https://arena/join", { method: "POST", body: JSON.stringify({ player, flagged: !!u.flagged }) });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => null)) as { error?: string } | null;
+      fail(res.status === 404 ? 404 : 409, err?.error ?? "Couldn't join.");
+    }
     return json({ ok: true });
   });
 
   route("POST", "/api/tournaments/:id/withdraw", async (req, env, p) => {
     const u = await requireUser(env, req);
     const t = await tournamentRow(env, p.id);
-    await arena(env, t.id).fetch("https://arena/withdraw", { method: "POST", body: JSON.stringify({ userId: u.id }) });
+    await tellArena(env, t.id, "/withdraw", { userId: u.id });
     return json({ ok: true });
   });
 }

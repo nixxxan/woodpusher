@@ -55,7 +55,11 @@ export interface MoveRow {
   labelClass?: string;
 }
 
-export function MoveList({ moves, current, onSelect }: { moves: MoveRow[]; current: number; onSelect: (ply: number) => void }) {
+/**
+ * The moves in numbered rows. `startFen` gives the first move's number and
+ * side: a game from a position with Black to move starts "12. … Nf6".
+ */
+export function MoveList({ moves, current, onSelect, startFen }: { moves: MoveRow[]; current: number; onSelect: (ply: number) => void; startFen?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const active = ref.current?.querySelector(".mv.active") as HTMLElement | null;
@@ -68,13 +72,18 @@ export function MoveList({ moves, current, onSelect }: { moves: MoveRow[]; curre
       if (box.scrollWidth > box.clientWidth) box.scrollLeft = left - box.clientWidth / 2;
     }
   }, [current, moves.length]);
+  const parts = (startFen ?? "").split(" ");
+  const blackFirst = parts[1] === "b";
+  const firstNumber = Math.max(1, parseInt(parts[5] ?? "1", 10) || 1);
   const rows: preact.JSX.Element[] = [];
-  for (let i = 0; i < moves.length; i += 2) {
-    const n = i / 2 + 1;
+  // With Black first, the first row has an empty White cell: shift by one ply.
+  const shift = blackFirst ? 1 : 0;
+  for (let i = -shift; i < moves.length; i += 2) {
+    const n = firstNumber + (i + shift) / 2;
     rows.push(
       <div class="mrow" key={n}>
         <span class="mnum">{n}.</span>
-        <MoveCell m={moves[i]} ply={i + 1} current={current} onSelect={onSelect} />
+        {i < 0 ? <span class="mv empty" aria-hidden="true">…</span> : <MoveCell m={moves[i]} ply={i + 1} current={current} onSelect={onSelect} />}
         {moves[i + 1] ? <MoveCell m={moves[i + 1]} ply={i + 2} current={current} onSelect={onSelect} /> : <span class="mv empty" />}
       </div>,
     );

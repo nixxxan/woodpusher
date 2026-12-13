@@ -52,6 +52,8 @@ interface Room {
   saved: boolean;
   tournamentId: string | null;
   arenaTold: boolean;
+  /** failed attempts to save the game or tell the arena (for backoff) */
+  retries?: number;
 }
 
 interface Attachment {
@@ -527,6 +529,15 @@ export class GameRoom extends DurableObject<Env> {
     await this.persist();
   }
 
+  /** Back off 30 s, 1 min, 2 min… up to an hour; give up after a day's worth. */
+  private async retryLater() {
+    const r = this.room!;
+    r.retries = (r.retries ?? 0) + 1;
+    await this.save();
+    if (r.retries > 30) return console.error("giving up on saving", r.id);
+    await this.ctx.storage.setAlarm(Date.now() + Math.min(3_600_000, SAVE_RETRY_MS * 2 ** Math.min(r.retries - 1, 7)));
+  }
+
   /** Save the finished game once; on a database error, try again later. */
   private async persist() {
     const r = this.room!;
@@ -535,14 +546,16 @@ export class GameRoom extends DurableObject<Env> {
       try {
         const res = await this.env.ARENA.get(this.env.ARENA.idFromName(r.tournamentId)).fetch("https://arena/result", {
           method: "POST",
-          body: JSON.stringify({ gameId: r.id, result: r.end.result }),
+          body: JSON.stringify({ gameId: r.id, result: r.end.result, plies: r.moves.length }),
         });
-        if (!res.ok) throw new Error(`arena ${res.status}`);
+        // A 4xx (tournament gone) won't get better by retrying.
+        if (res.status >= 500) throw new Error(`arena ${res.status}`);
+        await res.body?.cancel();
         r.arenaTold = true;
         await this.save();
       } catch (e) {
         console.error("telling the arena failed, will retry", r.id, e);
-        await this.ctx.storage.setAlarm(Date.now() + SAVE_RETRY_MS);
+        await this.retryLater();
       }
     }
     if (r.saved || r.end.reason === "aborted") return;
@@ -565,7 +578,7 @@ export class GameRoom extends DurableObject<Env> {
       await this.save();
     } catch (e) {
       console.error("saving game failed, will retry", r.id, e);
-      await this.ctx.storage.setAlarm(Date.now() + SAVE_RETRY_MS);
+      await this.retryLater();
       return;
     }
     this.broadcast({ t: "end", game: this.snapshot(), now: Date.now() });

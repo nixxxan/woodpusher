@@ -129,10 +129,10 @@ check(puz.row[4].split(" ").includes("fork"), `theme filter gives a fork puzzle 
 // ---------- signed in on desktop ----------
 const D = await open({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 }, "desktop");
 await login(D, "smoke_alpha");
-const meBefore = await D.page.evaluate(() => fetch("/api/me").then((r) => r.json()));
-const pBefore = meBefore.ratings.find((r) => r.speed === "puzzle");
 await D.page.goto(base + "/puzzles");
-puz = await playable(D);
+puz = await playable(D); // skips (which count as misses) happen before we measure
+const meBefore = await D.page.evaluate(() => fetch("/api/me").then((r) => r.json()));
+const pBefore = meBefore.ratings.find((r) => r.speed === "puzzle") ?? { games: 0, wins: 0 };
 await shot(D, "puzzle-play");
 await solve(D, puz);
 await D.page.waitForSelector(".delta", { timeout: 5000 }).catch(() => {});
@@ -142,17 +142,27 @@ const pAfter = meAfter.ratings.find((r) => r.speed === "puzzle");
 check(pAfter.games === pBefore.games + 1 && pAfter.wins === pBefore.wins + 1, `server stores the solve (puzzle games ${pBefore.games} -> ${pAfter.games})`);
 const shown = await D.page.locator(".acc-num").first().textContent();
 check(shown.replace("?", "").trim() === String(pAfter.rating), `page shows the new server rating (${shown})`);
-const again = await D.page.evaluate(
-  ([id, band]) => fetch(`/api/puzzles/${id}/result`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ band, win: true }) }).then((r) => r.json()),
-  [puz.id, puz.band],
-);
-check(again.rated === false && again.after === again.before, "the same puzzle can't be rated twice");
+const post = (path, body) =>
+  D.page.evaluate(
+    ([path, body]) => fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) })),
+    [path, body],
+  );
 const errorsBefore = errors.length;
-const fake = await D.page.evaluate(() =>
-  fetch(`/api/puzzles/zzzzz/result`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ band: 2900, win: true }) }).then((r) => r.status),
-);
-check(fake === 404, "a made-up puzzle id is refused");
-errors.splice(errorsBefore); // that 404 was ours
+const again = await post(`/api/puzzles/${puz.id}/result`, { win: true, moves: puz.moves.filter((_, i) => i % 2 === 1) });
+check(again.status === 409, `the same puzzle can't be scored twice (${again.status})`);
+const fake = await post(`/api/puzzles/zzzzz/result`, { win: true, moves: [] });
+check(fake.status === 409, `a puzzle the server didn't hand out is refused (${fake.status})`);
+// A win claimed without the right moves counts as a miss.
+const given = await post("/api/puzzles/next", { difficulty: "harder" });
+check(given.status === 200 && given.body.puzzle.id, "the server hands out the next puzzle");
+const claimed = await post(`/api/puzzles/${given.body.puzzle.id}/result`, { win: true, moves: ["a2a3"] });
+check(claimed.status === 200 && claimed.body.win === false && claimed.body.after < claimed.body.before, `a claimed win with wrong moves counts as a miss (${claimed.body?.before} -> ${claimed.body?.after})`);
+// Right moves, but faster than the board can show them: also a miss.
+const given2 = await post("/api/puzzles/next", {});
+const p2 = given2.body.puzzle;
+const instant = await post(`/api/puzzles/${p2.id}/result`, { win: true, moves: p2.moves.filter((_, i) => i % 2 === 1) });
+check(instant.body?.win === false, "an instant 'solve' counts as a miss");
+errors.splice(errorsBefore); // those 409s were ours
 await D.page.goto(base + "/@/smoke_alpha");
 await D.page.waitForSelector(".rating-grid");
 check(/Puzzles/.test(await D.page.locator(".rating-grid").textContent()), "profile shows the puzzle rating");

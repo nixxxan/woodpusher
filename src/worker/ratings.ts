@@ -71,17 +71,21 @@ async function storedChange(env: Env, id: string): Promise<{ white: RatingChange
 }
 
 async function readRaw(env: Env, userId: string, speed: Speed) {
-  return env.DB.prepare("SELECT rating, rd, vol, updated_at FROM ratings WHERE user_id = ? AND speed = ?")
+  return env.DB.prepare("SELECT rating, rd, vol, games, updated_at FROM ratings WHERE user_id = ? AND speed = ?")
     .bind(userId, speed)
-    .first<{ rating: number; rd: number; vol: number; updated_at: number }>();
+    .first<{ rating: number; rd: number; vol: number; games: number; updated_at: number }>();
 }
 
-/** A statement that fails (rolling back the batch) unless the rating row is as we read it. */
-function guard(env: Env, userId: string, speed: Speed, seen: number | null) {
+/**
+ * A statement that fails (rolling back the batch) unless the rating row is as
+ * we read it. It compares the game count, which every update raises by one
+ * (a timestamp could repeat within a millisecond).
+ */
+function guard(env: Env, userId: string, speed: Speed, seenGames: number | null) {
   return env.DB.prepare(
-    `SELECT json(CASE WHEN COALESCE((SELECT updated_at FROM ratings WHERE user_id = ?1 AND speed = ?2), -1) = ?3
+    `SELECT json(CASE WHEN COALESCE((SELECT games FROM ratings WHERE user_id = ?1 AND speed = ?2), -1) = ?3
                  THEN '1' ELSE 'stale rating' END)`,
-  ).bind(userId, speed, seen ?? -1);
+  ).bind(userId, speed, seenGames ?? -1);
 }
 
 async function recordOnce(env: Env, g: FinishedGame): Promise<{ white: RatingChange; black: RatingChange } | null> {
@@ -113,8 +117,8 @@ async function recordOnce(env: Env, g: FinishedGame): Promise<{ white: RatingCha
            best = MAX(COALESCE(best, ?3), ?3), updated_at = ?9`,
       ).bind(userId, g.speed, r.rating, r.rd, r.vol, s === 1 ? 1 : 0, s === 0 ? 1 : 0, s === 0.5 ? 1 : 0, now);
     stmts.push(
-      guard(env, g.white.id, g.speed, wRaw?.updated_at ?? null),
-      guard(env, g.black.id, g.speed, bRaw?.updated_at ?? null),
+      guard(env, g.white.id, g.speed, wRaw?.games ?? null),
+      guard(env, g.black.id, g.speed, bRaw?.games ?? null),
       upsert(g.white.id, next.white, score),
       upsert(g.black.id, next.black, 1 - score),
     );

@@ -6,7 +6,7 @@ import { checkUsername, checkPassword } from "../shared/filter";
 import { positionEnd, tryUci, START_FEN } from "../shared/game";
 import { speedOf } from "../shared/clock";
 import { DEFAULT_GLICKO, isProvisional, rate } from "../shared/glicko2";
-import { PUZZLE_RD, type PuzzleRow } from "../shared/puzzle";
+import { PUZZLE_RD, PRACTICE_THEMES, DIFFICULTY_OFFSET, pickPuzzle, parsePuzzle, checkSolution, solverMoves, type Difficulty, type PuzzleIndex, type PuzzleRow } from "../shared/puzzle";
 
 import { parseTcKey, ONLINE_TCS } from "../shared/protocol";
 import { playerRef, reviewFlag, current } from "./ratings";
@@ -122,6 +122,8 @@ route("GET", "/api/users/:name", async (req, env, p) => {
     ? !!(await env.DB.prepare("SELECT 1 FROM blocks WHERE blocker_id = ? AND blocked_id = ?").bind(viewer.id, user.id).first())
     : false;
   const friend = viewer && viewer.id !== user.id ? await friendStatus(env, viewer.id, user.id) : null;
+  // Only the viewer's own blocks: whether they are blocked stays private.
+  const blockedByMe = viewer && viewer.id !== user.id ? !!(await env.DB.prepare("SELECT 1 FROM blocks WHERE blocker_id = ? AND blocked_id = ?").bind(viewer.id, user.id).first()) : false;
   const games = await gamesOf(env, user.id, Date.now() + 1, 20);
   const counts = await env.DB.prepare(
     "SELECT COUNT(*) AS n, SUM(rated) AS rated FROM games WHERE white_id = ?1 OR black_id = ?1",
@@ -135,6 +137,7 @@ route("GET", "/api/users/:name", async (req, env, p) => {
     counts: { games: counts?.n ?? 0, rated: counts?.rated ?? 0 },
     blocked,
     friend,
+    blockedByMe,
   });
 });
 
@@ -375,42 +378,90 @@ route("POST", "/api/reports", async (req, env) => {
 
 // ---------- puzzles ----------
 
-/** A puzzle's real rating, read from the static files (never from the client). */
-async function puzzleRating(env: Env, req: Request, id: string, band: number): Promise<number | null> {
-  if (!Number.isInteger(band) || band < 0 || band > 3500 || band % 100) return null;
-  const url = new URL(`/puzzles/b${band}.json`, req.url);
-  const res = await env.ASSETS.fetch(new Request(url));
-  if (!res.ok) return null;
-  const rows = (await res.json()) as PuzzleRow[];
-  return rows.find((r) => r[0] === id)?.[3] ?? null;
+/** A JSON file from the static assets, or null if it isn't there. */
+async function assetJson<T>(env: Env, req: Request, path: string): Promise<T | null> {
+  const res = await env.ASSETS.fetch(new Request(new URL(path, req.url)));
+  if (!res.ok || !(res.headers.get("content-type") ?? "").includes("json")) {
+    await res.body?.cancel();
+    return null;
+  }
+  return (await res.json().catch(() => null)) as T | null;
 }
+
+async function puzzleBand(env: Env, req: Request, band: number): Promise<PuzzleRow[]> {
+  if (!Number.isInteger(band) || band < 0 || band > 3500 || band % 100) return [];
+  return (await assetJson<PuzzleRow[]>(env, req, `/puzzles/b${band}.json`)) ?? [];
+}
+
+/**
+ * The server picks each signed-in player's puzzle near their rating, and
+ * only accepts a result for that puzzle. (The solutions are public files, so
+ * a determined cheater can still look them up, as with an engine in games;
+ * they just can't choose hard puzzles to farm.)
+ */
+route("POST", "/api/puzzles/next", async (req, env) => {
+  const u = await requireUser(env, req);
+  await throttle(env, `puzzle-next:${u.id}`, 600, 3600_000);
+  const b = await body<{ difficulty?: unknown; theme?: unknown }>(req);
+  const diff = typeof b.difficulty === "string" && b.difficulty in DIFFICULTY_OFFSET ? (b.difficulty as Difficulty) : "normal";
+  const theme = typeof b.theme === "string" && PRACTICE_THEMES.includes(b.theme) ? b.theme : null;
+  const raw = await env.DB.prepare("SELECT rating, rd, vol, updated_at FROM ratings WHERE user_id = ? AND speed = 'puzzle'")
+    .bind(u.id)
+    .first<{ rating: number; rd: number; vol: number; updated_at: number }>();
+  const rating = raw ? current(raw).rating : DEFAULT_GLICKO.rating;
+  const index = await assetJson<PuzzleIndex>(env, req, "/puzzles/index.json");
+  if (!index) fail(503, "Puzzles are unavailable right now.");
+  const tried = await env.DB.prepare("SELECT puzzle_id FROM puzzle_attempts WHERE user_id = ? ORDER BY created_at DESC LIMIT 3000").bind(u.id).all<{ puzzle_id: string }>();
+  const cache = new Map<number, Promise<PuzzleRow[]>>();
+  const loadBand = (band: number) => {
+    if (!cache.has(band)) cache.set(band, puzzleBand(env, req, band));
+    return cache.get(band)!;
+  };
+  const p = await pickPuzzle(index, loadBand, Math.round(rating) + DIFFICULTY_OFFSET[diff], theme, new Set(tried.results.map((r) => r.puzzle_id)));
+  if (!p) fail(404, "No puzzle found. Try another theme or difficulty.");
+  await env.DB.prepare(
+    `INSERT INTO puzzle_active (user_id, puzzle_id, band, assigned_at) VALUES (?1, ?2, ?3, ?4)
+     ON CONFLICT (user_id) DO UPDATE SET puzzle_id = ?2, band = ?3, assigned_at = ?4`,
+  )
+    .bind(u.id, p.id, p.band, Date.now())
+    .run();
+  return json({ puzzle: p });
+});
 
 route("POST", "/api/puzzles/:id/result", async (req, env, p) => {
   const u = await requireUser(env, req);
-  await throttle(env, `puzzle:${u.id}`, 120, 3600_000);
+  await throttle(env, `puzzle:${u.id}`, 300, 3600_000);
   const id = decodeParam(p.id);
-  if (!/^[A-Za-z0-9]{5,8}$/.test(id)) fail(400, "Unknown puzzle.");
-  const b = await body(req);
-  const win = b.win === true;
-  const prating = await puzzleRating(env, req, id, Number(b.band));
-  if (prating === null) fail(404, "Unknown puzzle.");
-  const now = Date.now();
+  const b = await body<{ win?: unknown; moves?: unknown }>(req);
+  const active = await env.DB.prepare("SELECT puzzle_id, band, assigned_at FROM puzzle_active WHERE user_id = ?")
+    .bind(u.id)
+    .first<{ puzzle_id: string; band: number; assigned_at: number }>();
+  if (!active || active.puzzle_id !== id) fail(409, "That isn't the puzzle you were given.");
+  const row = (await puzzleBand(env, req, active.band)).find((r) => r[0] === id);
+  if (!row) fail(404, "Unknown puzzle.");
+  const puzzle = parsePuzzle(row, active.band);
+  // A win must come with the moves, they must solve it, and not impossibly fast.
+  const moves = Array.isArray(b.moves) ? b.moves.slice(0, 40) : [];
+  const elapsed = Date.now() - active.assigned_at;
+  const win = b.win === true && checkSolution(puzzle, moves as string[]) && elapsed >= 600 + 300 * solverMoves(puzzle); // the intro move takes 650 ms
   for (let attempt = 0; attempt < 4; attempt++) {
-    const raw = await env.DB.prepare("SELECT rating, rd, vol, updated_at FROM ratings WHERE user_id = ? AND speed = 'puzzle'")
+    const now = Date.now();
+    const raw = await env.DB.prepare("SELECT rating, rd, vol, games, updated_at FROM ratings WHERE user_id = ? AND speed = 'puzzle'")
       .bind(u.id)
-      .first<{ rating: number; rd: number; vol: number; updated_at: number }>();
+      .first<{ rating: number; rd: number; vol: number; games: number; updated_at: number }>();
     const before = raw ? current(raw, now) : { ...DEFAULT_GLICKO };
-    const after = rate(before, [{ opponent: { rating: prating, rd: PUZZLE_RD, vol: 0.06 }, score: win ? 1 : 0 }]);
+    const after = rate(before, [{ opponent: { rating: puzzle.rating, rd: PUZZLE_RD, vol: 0.06 }, score: win ? 1 : 0 }]);
     try {
       await env.DB.batch([
-        // Fails (and rolls back) if the rating changed since we read it.
+        // Fails (and rolls back) if another result was counted since we read the rating.
         env.DB.prepare(
-          `SELECT json(CASE WHEN COALESCE((SELECT updated_at FROM ratings WHERE user_id = ?1 AND speed = 'puzzle'), -1) = ?2 THEN '1' ELSE 'stale rating' END)`,
-        ).bind(u.id, raw?.updated_at ?? -1),
-        // Fails (and rolls back) on a second attempt at the same puzzle.
+          `SELECT json(CASE WHEN COALESCE((SELECT games FROM ratings WHERE user_id = ?1 AND speed = 'puzzle'), -1) = ?2 THEN '1' ELSE 'stale rating' END)`,
+        ).bind(u.id, raw?.games ?? -1),
+        // Fails (and rolls back) on a second result for the same puzzle.
         env.DB.prepare("INSERT INTO puzzle_attempts (user_id, puzzle_id, win, rating_before, rating_after, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(
           u.id, id, win ? 1 : 0, Math.round(before.rating), Math.round(after.rating), now,
         ),
+        env.DB.prepare("DELETE FROM puzzle_active WHERE user_id = ? AND puzzle_id = ?").bind(u.id, id),
         env.DB.prepare(
           `INSERT INTO ratings (user_id, speed, rating, rd, vol, games, wins, losses, draws, best, updated_at)
            VALUES (?1, 'puzzle', ?2, ?3, ?4, 1, ?5, ?6, 0, ?2, ?7)
@@ -418,12 +469,11 @@ route("POST", "/api/puzzles/:id/result", async (req, env, p) => {
              wins = wins + ?5, losses = losses + ?6, best = MAX(COALESCE(best, ?2), ?2), updated_at = ?7`,
         ).bind(u.id, after.rating, after.rd, after.vol, win ? 1 : 0, win ? 0 : 1, now),
       ]);
-      return json({ rated: true, before: Math.round(before.rating), after: Math.round(after.rating), puzzleRating: prating });
+      return json({ rated: true, win, before: Math.round(before.rating), after: Math.round(after.rating), puzzleRating: puzzle.rating });
     } catch (e) {
       const msg = String((e as Error)?.message ?? e);
       if (/UNIQUE|PRIMARY KEY|constraint/i.test(msg)) {
-        // Already tried: no rating change the second time.
-        return json({ rated: false, before: Math.round(before.rating), after: Math.round(before.rating), puzzleRating: prating });
+        return json({ rated: false, win, before: Math.round(before.rating), after: Math.round(before.rating), puzzleRating: puzzle.rating });
       }
       if (!/malformed JSON/i.test(msg)) throw e;
     }
@@ -538,6 +588,9 @@ function checkEnding(end: ReturnType<typeof positionEnd>, result: string, reason
   } else fail(400, "Unknown reason.");
 }
 
+/** Static folders whose missing files must 404, not fall back to the app page. */
+const GUARDED = ["/assets/", "/puzzles/", "/models/", "/engine/", "/ort/", "/sounds/", "/openings/"];
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
@@ -545,7 +598,8 @@ export default {
       const res = await env.ASSETS.fetch(req);
       // A missing build file or puzzle band must not fall back to the app's
       // HTML page: with immutable caching that HTML would stick for a year.
-      if ((url.pathname.startsWith("/assets/") || url.pathname.startsWith("/puzzles/")) && (res.headers.get("content-type") ?? "").startsWith("text/html")) {
+      if (GUARDED.some((g) => url.pathname.startsWith(g)) && (res.headers.get("content-type") ?? "").startsWith("text/html")) {
+        await res.body?.cancel();
         return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store", "Content-Type": "text/plain" } });
       }
       return res;

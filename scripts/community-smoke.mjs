@@ -109,7 +109,11 @@ check((await http("/api/users/smoke_alpha/friend", { method: "POST", cookie: A.c
 await http("/api/users/smoke_bravo/block", { method: "POST", cookie: A.cookie, body: {} });
 r = await http("/api/friends", { cookie: B.cookie });
 check(!r.data.friends.some((f) => f.name === "smoke_alpha"), "blocking ends the friendship");
-check((await http("/api/users/smoke_alpha/friend", { method: "POST", cookie: B.cookie, body: {} })).status === 403, "a blocked player can't send a request");
+// It looks like any sent request (so nobody learns they're blocked), but nothing arrives.
+r = await http("/api/users/smoke_alpha/friend", { method: "POST", cookie: B.cookie, body: {} });
+check(r.status === 200 && r.data.status === "outgoing", "a blocked player's request looks sent");
+r = await http("/api/friends", { cookie: A.cookie });
+check(!r.data.incoming.includes("smoke_bravo"), "but the request never arrives");
 await http("/api/users/smoke_bravo/block", { method: "DELETE", cookie: A.cookie });
 check((await http("/api/friends")).status === 401, "friends list needs a login");
 
@@ -161,6 +165,11 @@ if (FAST) {
   await Bk.next((m) => m.t === "move" && m.ply === 1);
   Bk.send({ t: "move", uci: "e7e5", ply: 1 });
   await W.next((m) => m.t === "move" && m.ply === 2);
+  // Arena games need 4 plies to score.
+  W.send({ t: "move", uci: "g1f3", ply: 2 });
+  await Bk.next((m) => m.t === "move" && m.ply === 3);
+  Bk.send({ t: "move", uci: "b8c6", ply: 3 });
+  await W.next((m) => m.t === "move" && m.ply === 4);
   Bk.send({ t: "resign" });
   await W.next((m) => m.t === "end");
   W.send({ t: "rematch" });

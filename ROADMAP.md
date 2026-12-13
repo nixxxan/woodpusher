@@ -83,6 +83,24 @@ screenshots with a written critique, a deploy, and a read-only review by
 | 5 Online | Done: queue, challenge links, server rooms with server clocks, reconnects, rated games, chat filter, block, report, fair-play signals. Reviewed by agy (18 findings, all real); fixed. Tested by `scripts/online-smoke.mjs` (46 checks), `online-timing.mjs` (flag, first-move abort, abandonment) and `online-ui.mjs` (two browsers). |
 | 6 More | In progress. Done: puzzles (~10,000 from the Lichess puzzle database, CC0; server-checked Glicko-2 puzzle rating), leaderboards, friends, clubs, arena tournaments (hourly site arenas plus user and club arenas). Tested by `tests/puzzle.test.ts`, `scripts/puzzles-ui.mjs`, `community-smoke.mjs` (36 checks, including a full arena game) and `community-ui.mjs`. Still to do: lessons, openings. |
 
+### Fixed after the milestone 6 review (puzzles and community)
+
+agy reviewed puzzles, leaderboards, friends, clubs and tournaments (read only; it made no edits). I checked all 23 findings against the code and fixed each one:
+
+- **Puzzle rating farming:** the server now chooses each signed-in player's puzzle near their rating (`POST /api/puzzles/next`) and accepts a result only for that puzzle. A win must include the solving moves, which the server replays, and must not come impossibly fast; anything else counts as a miss. Skip counts as a miss. The solutions are still public files, so someone determined can look them up, just as they can use an engine in games.
+- **Rating updates** (puzzles and online games) are now guarded on the game count, not a timestamp that two writes in the same millisecond could share.
+- **Arena pairing:** only the alarm pairs, one pass at a time; players are reserved before any wait, and each game is saved as soon as it exists. A block skips only that pair. Players under fair-play review are paired only with each other. Games under 4 plies score nothing, and the same two players are only paired again after both have waited 15 s.
+- **Arena results:** a game paired before the end still counts after it, and the final table and winner are rewritten instead of wiped. The D1 copy is retried until it succeeds. An aborted game no longer marks absent players as present. Standings writes touch only the players who changed.
+- **Clubs:** leaving or being removed takes you out of the club's tournaments, and closing a club stops them. Viewing a club tournament checks you in only if you may play.
+- **Game rooms** stop retrying when the tournament is gone (4xx), and back off up to an hour on errors instead of retrying every 30 s forever.
+- **Friends:** a blocked player's request looks sent but never arrives (no way to find out who blocked you). Incoming requests no longer count against your own limit, friends and requests are listed separately, and two people asking at once become friends. "Online" now updates while you use the site.
+- **Errors:** missing puzzle files, a failed tournament set-up, a club-name collision and a vanished tournament now give clear 4xx answers, not 500s.
+- **Asset guard:** missing files under `/models`, `/engine`, `/ort` and `/sounds` (and `/openings`) now 404 instead of caching the app page for 30 days.
+- **Pages:** puzzle loading, hints and the solution no longer race the reply animation or a quick theme change, and a failed download is retried. A full or blocked localStorage no longer loses a result. Tournament pages drop late answers after you leave, stop polling when the tournament ends, and clear old errors. Lists no longer show the previous tab's data on error. The tournament form shows the right club. The profile hides "Add friend" for players you blocked.
+- **Move list:** games from a position with Black to move are numbered correctly ("12. … Nf6"). Analysis links refuse malformed moves.
+- **Puzzle build:** blank or broken CSV lines are skipped.
+- **Accessibility:** the puzzle page has a heading. An unknown theme link falls back to "Any", so the theme picker stays reachable by keyboard. Online status, "playing now" and results in standings have text for screen readers.
+
 ### Fixed after the milestone 5 review
 - Lag credit is measured by the server (its own probes, smoothed, capped
   at 250 ms), never taken from the client, and never comes off the

@@ -23,6 +23,8 @@ for await (const line of rl) {
   if (++rows > MAX_ROWS) break;
   const [id, fen, moves, rating, rd, pop, plays, themes] = line.split(",");
   const r = +rating;
+  // Blank or broken lines: every comparison with NaN is false, so check first.
+  if (!id || !fen || !moves || ![r, +rd, +pop, +plays].every(Number.isFinite)) continue;
   if (r < MIN || r >= MAX || +rd > 90 || +pop < 70 || +plays < 100) continue;
   const b = Math.floor(r / BAND) * BAND;
   if (+rd > 80 || +pop < 85 || +plays < 300) {

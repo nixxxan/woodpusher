@@ -58,11 +58,14 @@ export async function currentUser(env: Env, req: Request, token?: string): Promi
   const t = token ?? sessionToken(req);
   if (!t || t.length > 100) return null;
   const row = await env.DB.prepare(
-    "SELECT u.id, u.username, u.flagged, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND u.disabled = 0",
+    "SELECT u.id, u.username, u.flagged, u.seen_at, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND u.disabled = 0",
   )
     .bind(await sha256(t))
-    .first<{ id: string; username: string; flagged: number; expires_at: number }>();
-  if (!row || row.expires_at < Date.now()) return null;
+    .first<{ id: string; username: string; flagged: number; seen_at: number; expires_at: number }>();
+  const now = Date.now();
+  if (!row || row.expires_at < now) return null;
+  // "Last seen" and online status: refreshed at most once a minute.
+  if (now - row.seen_at > 60_000) await env.DB.prepare("UPDATE users SET seen_at = ? WHERE id = ?").bind(now, row.id).run();
   return { id: row.id, username: row.username, flagged: row.flagged };
 }
 

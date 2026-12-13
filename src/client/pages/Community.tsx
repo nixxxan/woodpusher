@@ -27,10 +27,14 @@ function useLoad<T>(path: string | null, deps: unknown[] = []) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [n, setN] = useState(0);
+  const lastPath = useRef(path);
   useEffect(() => {
     if (!path) return;
     let live = true;
     setError(null);
+    // A different list (another tab, a search): don't show the old one under the new heading.
+    if (lastPath.current !== path) setData(null);
+    lastPath.current = path;
     api<T>(path)
       .then((d) => live && setData(d))
       .catch((e) => live && setError(e instanceof ApiError ? e.message : "Couldn't load this page."));
@@ -44,8 +48,9 @@ function useLoad<T>(path: string | null, deps: unknown[] = []) {
 function Player({ name, online }: { name: string; online?: boolean }) {
   return (
     <a class="player-link" href={`/@/${encodeURIComponent(name)}`}>
-      {online !== undefined && <span class={"presence" + (online ? " on" : "")} title={online ? "Online" : "Offline"} />}
+      {online !== undefined && <span class={"presence" + (online ? " on" : "")} aria-hidden="true" />}
       {name}
+      {online !== undefined && <span class="sr-only">{online ? " (online)" : " (offline)"}</span>}
     </a>
   );
 }
@@ -129,7 +134,9 @@ export function CommunityHub() {
               </div>
             </>
           ) : (
-            <p class="muted">{tours.error ?? "Loading…"}</p>
+            <p class="muted">
+              {tours.error ?? (tours.data ? <>No tournament is scheduled right now. <a href="/tournaments#new">Create one</a>.</> : "Loading…")}
+            </p>
           )}
         </section>
 
@@ -151,7 +158,7 @@ export function CommunityHub() {
               )}
             </>
           ) : (
-            <p class="muted">Loading…</p>
+            <p class="muted">{friends.error ?? "Loading…"}</p>
           )}
         </section>
 
@@ -168,7 +175,7 @@ export function CommunityHub() {
               </ul>
             </>
           ) : (
-            <p class="muted">Loading…</p>
+            <p class="muted">{clubs.error ?? "Loading…"}</p>
           )}
         </section>
       </div>
@@ -617,13 +624,15 @@ export function Tournaments({ query }: { query: URLSearchParams }) {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const set = (k: string, v: unknown) => setForm((f) => ({ ...f, [k]: v }));
+  // Only a club this player runs (the ?club= link may name another, or load first).
+  const clubValue = owned.some((c) => c.slug === form.club) ? form.club : "";
 
   const create = async (e: Event) => {
     e.preventDefault();
     setErr(null);
     setBusy(true);
     try {
-      const r = await api<{ id: string }>("/api/tournaments", { body: { ...form, club: form.club || null } });
+      const r = await api<{ id: string }>("/api/tournaments", { body: { ...form, club: clubValue || null } });
       navigate(`/tournaments/${r.id}`);
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : "Couldn't create the tournament.");
@@ -680,7 +689,7 @@ export function Tournaments({ query }: { query: URLSearchParams }) {
             </label>
             <label>
               <span class="field-label">Who can join</span>
-              <select class="input" value={form.club} onChange={(e) => set("club", (e.target as HTMLSelectElement).value)}>
+              <select class="input" key={owned.length} value={clubValue} onChange={(e) => set("club", (e.target as HTMLSelectElement).value)}>
                 <option value="">Everyone</option>
                 {owned.map((c) => <option value={c.slug}>{c.name} members</option>)}
               </select>
@@ -715,6 +724,21 @@ interface TourneyState {
 
 const VISITED_KEY = "wp-arena-games";
 
+/** Remember games this tab has been sent to, so each pairing opens once. */
+const visitedMemory = new Set<string>();
+function visitedGame(g: string): boolean {
+  let list: string[] = [];
+  try {
+    list = JSON.parse(sessionStorage.getItem(VISITED_KEY) ?? "[]");
+  } catch {}
+  if (visitedMemory.has(g) || list.includes(g)) return true;
+  visitedMemory.add(g);
+  try {
+    sessionStorage.setItem(VISITED_KEY, JSON.stringify([...list, g].slice(-50)));
+  } catch {}
+  return false;
+}
+
 export function TournamentPage({ id }: { id: string }) {
   const me = useMe();
   const [t, setT] = useState<TourneyState | null>(null);
@@ -723,36 +747,45 @@ export function TournamentPage({ id }: { id: string }) {
   const offset = useRef(0);
   const now = useNow(1000) + offset.current;
 
+  /** Bumped when the page or viewer changes; answers for an older one are dropped. */
+  const gen = useRef(0);
+  const stop = useRef<() => void>(() => {});
+
   const load = async () => {
+    const mine = gen.current;
     try {
       const s = await api<TourneyState>(`/api/tournaments/${encodeURIComponent(id)}`);
+      if (mine !== gen.current) return;
       offset.current = s.now - Date.now();
       setT(s);
+      setError(null);
+      if (s.status === "finished") stop.current(); // nothing more will change
       // Paired: go and play (once per game, so a finished game doesn't pull you back).
       const g = s.you?.gameId;
-      if (g) {
-        const seen: string[] = JSON.parse(sessionStorage.getItem(VISITED_KEY) ?? "[]");
-        if (!seen.includes(g)) {
-          sessionStorage.setItem(VISITED_KEY, JSON.stringify([...seen, g].slice(-50)));
-          navigate(`/game/${g}`);
-        }
-      }
+      if (g && !visitedGame(g)) navigate(`/game/${g}`);
     } catch (e) {
+      if (mine !== gen.current) return;
       setError(e instanceof ApiError ? e.message : "Couldn't load the tournament.");
+      if (e instanceof ApiError && e.status === 404) stop.current();
     }
   };
 
   // Checking in every few seconds while the page is visible is what makes you available for pairing.
   useEffect(() => {
+    const mine = ++gen.current;
     void load();
     const tick = setInterval(() => {
       if (!document.hidden) void load();
     }, 3000);
     const vis = () => !document.hidden && void load();
     document.addEventListener("visibilitychange", vis);
-    return () => {
+    stop.current = () => {
       clearInterval(tick);
       document.removeEventListener("visibilitychange", vis);
+    };
+    return () => {
+      if (gen.current === mine) gen.current++;
+      stop.current();
     };
   }, [id, me?.id]);
 
@@ -825,11 +858,20 @@ export function TournamentPage({ id }: { id: string }) {
                 <td class="rank">{s.rank}</td>
                 <td>
                   <Player name={s.name} /> <span class="muted small">{s.rating}</span>
-                  {s.playing && <span class="playing-dot" title="Playing now" aria-label="playing now" />}
+                  {s.playing && (
+                    <>
+                      <span class="playing-dot" title="Playing now" aria-hidden="true" />
+                      <span class="sr-only"> (playing now)</span>
+                    </>
+                  )}
                 </td>
                 <td class="hide-sm">
-                  <span class="results" aria-label={`${s.results.length} games`}>
+                  <span class="results">
                     {[...s.results.slice(-14)].map((r) => <span class={"res " + r} aria-hidden="true">{r === "W" ? "2" : r === "D" ? "1" : "0"}</span>)}
+                    <span class="sr-only">
+                      {s.results.length} {s.results.length === 1 ? "game" : "games"}: {s.results.split("").filter((r) => r === "W").length} won,{" "}
+                      {s.results.split("").filter((r) => r === "D").length} drawn
+                    </span>
                   </span>
                 </td>
                 <td class="num strong">{s.score}</td>
