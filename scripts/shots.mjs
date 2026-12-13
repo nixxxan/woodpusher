@@ -32,18 +32,21 @@ for (const t of targets) {
     page.on("console", (m) => { if (m.type() === "error") errors.push(`${t.name} ${path}: console ${m.text()}`); });
     await page.goto(base + path, { waitUntil: "networkidle" });
     await page.waitForTimeout(500);
-    if (action?.startsWith("moves:")) {
-      for (const mv of action.slice(6).split(",")) {
-        await clickSquare(page, mv.slice(0, 2));
-        await clickSquare(page, mv.slice(2, 4));
-        await page.waitForTimeout(250);
-      }
-    } else if (action?.startsWith("wait:")) {
-      await page.waitForTimeout(+action.slice(5));
-    } else if (action?.startsWith("click:")) {
-      for (const sel of action.slice(6).split("|")) {
-        await page.locator(sel).first().click();
-        await page.waitForTimeout(600);
+    // Several actions may be chained with ";", e.g. "#wait:6000;moves:e2e4;wait:4000".
+    for (const act of (action ?? "").split(";").filter(Boolean)) {
+      if (act.startsWith("moves:")) {
+        for (const mv of act.slice(6).split(",")) {
+          await clickSquare(page, mv.slice(0, 2));
+          await clickSquare(page, mv.slice(2, 4));
+          await page.waitForTimeout(250);
+        }
+      } else if (act.startsWith("wait:")) {
+        await page.waitForTimeout(+act.slice(5));
+      } else if (act.startsWith("click:")) {
+        for (const sel of act.slice(6).split("|")) {
+          await page.locator(sel).first().click();
+          await page.waitForTimeout(600);
+        }
       }
     }
     await page.waitForTimeout(400);

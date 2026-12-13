@@ -98,7 +98,7 @@ describe("clock", () => {
     expect(c.running).toBeNull();
   });
   it("formats", () => {
-    expect(formatClock(5_430)).toBe("0:05.4");
+    expect(formatClock(5_430)).toBe("0:05.5");
     expect(formatClock(65_000)).toBe("1:05");
     expect(formatClock(3_725_000)).toBe("1:02:05");
   });
@@ -107,5 +107,31 @@ describe("clock", () => {
     expect(speedOf({ initial: 180, increment: 2 })).toBe("blitz");
     expect(speedOf({ initial: 600, increment: 0 })).toBe("rapid");
     expect(speedOf({ initial: 1800, increment: 20 })).toBe("classical");
+  });
+});
+
+describe("review fixes", () => {
+  it("does not hand the move over after a flag fall", () => {
+    let c = start(newClock({ initial: 1, increment: 2 }), "white", 0);
+    c = press(c, 5000);
+    expect(c.running).toBeNull();
+    expect(flagged(c, 5000)).toBe("white");
+  });
+  it("never shows 0:00.0 before the flag", () => {
+    expect(formatClock(50)).toBe("0:00.1");
+    expect(formatClock(0)).toBe("0:00.0");
+    expect(formatClock(9_990)).toBe("0:10");
+  });
+  it("knows a lone knight can mate if the defender has a blocker", () => {
+    const c = new Chess("7k/7p/8/8/8/8/8/K5N1 w - - 0 1");
+    expect(hasMatingMaterial(c, "white")).toBe(true);
+    const d = new Chess("7k/8/8/8/8/8/8/K5N1 w - - 0 1");
+    expect(hasMatingMaterial(d, "white")).toBe(false);
+  });
+  it("treats same-coloured bishops as no mating material", () => {
+    const c = new Chess("7k/8/8/8/8/8/8/KB1B4 w - - 0 1");
+    expect(hasMatingMaterial(c, "white")).toBe(false);
+    const d = new Chess("7k/8/8/8/8/8/8/KBB5 w - - 0 1");
+    expect(hasMatingMaterial(d, "white")).toBe(true);
   });
 });

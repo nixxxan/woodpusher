@@ -1,0 +1,133 @@
+{
+  "date": "2026-12-13",
+  "games": 1000,
+  "method": "Ratings were fitted by maximum likelihood and anchored so the bots inside Maia's 600–2600 range keep their listed average; the ± column is a 95% interval.",
+  "rows": [
+    {
+      "id": "pip",
+      "nominal": 250,
+      "measured": 478,
+      "ci": 108,
+      "games": 60
+    },
+    {
+      "id": "walt",
+      "nominal": 400,
+      "measured": 631,
+      "ci": 85,
+      "games": 100
+    },
+    {
+      "id": "ines",
+      "nominal": 550,
+      "measured": 882,
+      "ci": 81,
+      "games": 120
+    },
+    {
+      "id": "bruno",
+      "nominal": 700,
+      "measured": 1058,
+      "ci": 75,
+      "games": 120
+    },
+    {
+      "id": "mei",
+      "nominal": 850,
+      "measured": 1240,
+      "ci": 70,
+      "games": 120
+    },
+    {
+      "id": "dmitri",
+      "nominal": 1000,
+      "measured": 1282,
+      "ci": 67,
+      "games": 120
+    },
+    {
+      "id": "tamsin",
+      "nominal": 1150,
+      "measured": 1406,
+      "ci": 65,
+      "games": 120
+    },
+    {
+      "id": "rafael",
+      "nominal": 1300,
+      "measured": 1438,
+      "ci": 65,
+      "games": 120
+    },
+    {
+      "id": "agnes",
+      "nominal": 1450,
+      "measured": 1512,
+      "ci": 66,
+      "games": 120
+    },
+    {
+      "id": "kofi",
+      "nominal": 1600,
+      "measured": 1599,
+      "ci": 68,
+      "games": 120
+    },
+    {
+      "id": "margarethe",
+      "nominal": 1750,
+      "measured": 1765,
+      "ci": 68,
+      "games": 120
+    },
+    {
+      "id": "viktor",
+      "nominal": 1900,
+      "measured": 1835,
+      "ci": 65,
+      "games": 120
+    },
+    {
+      "id": "leila",
+      "nominal": 2050,
+      "measured": 1878,
+      "ci": 64,
+      "games": 120
+    },
+    {
+      "id": "colonel",
+      "nominal": 2200,
+      "measured": 1937,
+      "ci": 63,
+      "games": 120
+    },
+    {
+      "id": "hana",
+      "nominal": 2400,
+      "measured": 1977,
+      "ci": 66,
+      "games": 120
+    },
+    {
+      "id": "oskar",
+      "nominal": 2600,
+      "measured": 2024,
+      "ci": 73,
+      "games": 120
+    },
+    {
+      "id": "mira",
+      "nominal": 2800,
+      "measured": 2268,
+      "ci": 89,
+      "games": 100
+    },
+    {
+      "id": "archivist",
+      "nominal": 3000,
+      "measured": 2550,
+      "ci": 135,
+      "games": 60
+    }
+  ]
+}

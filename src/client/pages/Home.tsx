@@ -1,33 +1,89 @@
-import { TIME_CONTROLS, tcParam, tcLabel, speedOf } from "../lib/timecontrols";
+import { useState } from "preact/hooks";
+import { TIME_CONTROLS, tcParam, tcLabel } from "../lib/timecontrols";
 import { navigate } from "../lib/router";
 import { unlockAudio } from "../lib/sound";
 import { ReplayBoard, OPERA_GAME } from "../components/ReplayBoard";
+import { BOTS, botById, ratingLabel } from "../../shared/bots";
+import { Avatar } from "../components/Avatar";
+import { prefs, setPrefs } from "../lib/prefs";
+import { startBotGame, sameTc } from "./Bots";
+import type { TimeControl } from "../../shared/clock";
+
+const QUICK_TCS: (TimeControl | null)[] = [
+  { initial: 180, increment: 2 },
+  { initial: 300, increment: 0 },
+  { initial: 600, increment: 0 },
+  { initial: 900, increment: 10 },
+  null,
+];
 
 export function Home() {
+  const [tc, setTc] = useState<TimeControl | null>(prefs().botTc);
+  const last = botById(prefs().lastBot ?? "") ?? botById("mei")!;
+  const [coach, setCoach] = useState(prefs().coach);
+  const toggleCoach = () => {
+    setCoach(!coach);
+    setPrefs({ coach: !coach });
+  };
+  const pick = (t: TimeControl | null) => {
+    setTc(t);
+    setPrefs({ botTc: t });
+  };
   return (
     <div class="home">
-      <section class="start panel">
-        <h1 class="section-title">Start a game</h1>
-        <p class="lede">Two players, one screen. Pick a clock and the game begins.</p>
-        <div class="tc-grid">
-          {TIME_CONTROLS.map((tc) => (
-            <button
-              class="tc"
-              onClick={() => {
-                unlockAudio();
-                navigate(`/play/local?tc=${tcParam(tc)}`);
-              }}
-            >
-              <span class="tc-main">{tcLabel(tc)}</span>
-              <span class="tc-sub">{speedOf(tc)}</span>
-            </button>
-          ))}
-          <button class="tc" onClick={() => { unlockAudio(); navigate(`/play/local?tc=none`); }}>
-            <span class="tc-main">—</span>
-            <span class="tc-sub">no clock</span>
+      <div class="home-main">
+        <section class="panel play-panel">
+          <div class="play-head">
+            <h1 class="section-title">Play a bot</h1>
+            <div class="chip-row compact" role="radiogroup" aria-label="Clock">
+              {QUICK_TCS.map((t) => (
+                <button role="radio" aria-checked={sameTc(t, tc)} class={"chip" + (sameTc(t, tc) ? " on" : "")} onClick={() => pick(t)}>
+                  {t ? tcLabel(t) : "No clock"}
+                </button>
+              ))}
+            </div>
+          </div>
+          <button class="quick-start" onClick={() => startBotGame(last, tc, undefined, coach)}>
+            <Avatar spec={last.avatar} size={56} title={last.name} />
+            <span class="qs-text">
+              <span class="qs-title">Play {last.name} now</span>
+              <span class="qs-sub">{ratingLabel(last.elo)} · {tc ? tcLabel(tc) : "no clock"}{coach ? " · with the coach" : ""} · tap a face below to pick someone else</span>
+            </span>
+            <span class="qs-go" aria-hidden="true">Play</span>
           </button>
-        </div>
-      </section>
+          <div class="bot-strip" aria-label="Bots — tap to play">
+            {BOTS.map((b) => (
+              <button class="bot-face" onClick={() => startBotGame(b, tc, undefined, coach)} title={`${b.name} — ${b.tagline}`}>
+                <Avatar spec={b.avatar} size={64} title={b.name} />
+                <span class="bf-name">{b.name.replace("Sister ", "Sr. ")}</span>
+                <span class="bf-elo">{ratingLabel(b.elo)}</span>
+              </button>
+            ))}
+          </div>
+          <div class="play-foot">
+            <label class="toggle coach-toggle">
+              <input type="checkbox" checked={coach} onChange={toggleCoach} />
+              <span><strong>Play with the coach</strong> — warnings, hints and a comment on every mistake</span>
+            </label>
+            <a class="see-all" href="/bots">All bots, with their stories →</a>
+          </div>
+        </section>
+
+        <section class="panel">
+          <h2 class="section-title">Two players, one screen</h2>
+          <div class="tc-grid">
+            {TIME_CONTROLS.slice(0, 8).map((t) => (
+              <button class="tc" onClick={() => { unlockAudio(); navigate(`/play/local?tc=${tcParam(t)}`); }}>
+                <span class="tc-main">{tcLabel(t)}</span>
+              </button>
+            ))}
+            <button class="tc" onClick={() => { unlockAudio(); navigate(`/play/local?tc=none`); }}>
+              <span class="tc-main">—</span>
+              <span class="tc-sub">no clock</span>
+            </button>
+          </div>
+        </section>
+      </div>
       <aside class="home-aside">
         <ReplayBoard
           pgnMoves={OPERA_GAME}

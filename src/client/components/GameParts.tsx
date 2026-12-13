@@ -3,10 +3,10 @@ import { useEffect, useRef } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import { formatClock, type Color } from "../../shared/clock";
 
-export function ClockFace({ ms, running, low }: { ms: number | null; running: boolean; low: boolean }) {
+export function ClockFace({ ms, running, low, label }: { ms: number | null; running: boolean; low: boolean; label?: string }) {
   if (ms === null) return null;
   return (
-    <div class={"clock" + (running ? " running" : "") + (low ? " low" : "")} role="timer" aria-live="off">
+    <div class={"clock" + (running ? " running" : "") + (low ? " low" : "")} role="timer" aria-live="off" aria-label={label}>
       {formatClock(ms)}
     </div>
   );
@@ -44,7 +44,7 @@ export function PlayerStrip(p: {
           </div>
         </div>
       </div>
-      <ClockFace ms={p.ms} running={p.running} low={p.low} />
+      <ClockFace ms={p.ms} running={p.running} low={p.low} label={`${p.color === "white" ? "White" : "Black"} clock`} />
     </div>
   );
 }
@@ -80,7 +80,7 @@ export function MoveList({ moves, current, onSelect }: { moves: MoveRow[]; curre
     );
   }
   return (
-    <div class="movelist" ref={ref} aria-label="Moves">
+    <div class="movelist" ref={ref} role="region" aria-label="Moves">
       {moves.length === 0 ? <div class="movelist-empty">No moves yet</div> : rows}
     </div>
   );
@@ -88,7 +88,7 @@ export function MoveList({ moves, current, onSelect }: { moves: MoveRow[]; curre
 
 function MoveCell({ m, ply, current, onSelect }: { m: MoveRow; ply: number; current: number; onSelect: (p: number) => void }) {
   return (
-    <button class={"mv" + (ply === current ? " active" : "")} onClick={() => onSelect(ply)}>
+    <button class={"mv" + (ply === current ? " active" : "")} aria-current={ply === current ? "step" : undefined} onClick={() => onSelect(ply)}>
       {m.san}
       {m.label && <span class={"mlabel " + (m.labelClass ?? "")}>{m.label}</span>}
     </button>
@@ -133,6 +133,7 @@ export function Icon({ name, size = 18 }: { name: string; size?: number }) {
     menu: "M3 5h14M3 10h14M3 15h14",
     book: "M3 4c3-1 5-1 7 1 2-2 4-2 7-1v12c-3-1-5-1-7 1-2-2-4-2-7-1zM10 5v12",
     copy: "M7 7h10v10H7zM3 13V3h10",
+    coach: "M3 4h14v9h-6l-4 3v-3H3zM6.5 7.5h7M6.5 10h4",
   };
   return (
     <svg class="icon" width={size} height={size} viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

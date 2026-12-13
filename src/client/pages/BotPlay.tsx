@@ -1,0 +1,170 @@
+import { useEffect, useMemo, useReducer, useRef, useState } from "preact/hooks";
+import { GameSession } from "../lib/session";
+import { GameScreen } from "../components/GameScreen";
+import { BotGame, sideForUser, type ChatMessage, type CoachNote } from "../lib/botgame";
+import { botById, ratingLabel, isEstimate, type Bot } from "../../shared/bots";
+import { Avatar } from "../components/Avatar";
+import { parseTc, tcName, tcParam } from "../lib/timecontrols";
+import { navigate } from "../lib/router";
+import { maia } from "../engine/engines";
+import { NotFound } from "./NotFound";
+import { opposite } from "../../shared/game";
+import { Icon } from "../components/GameParts";
+import { myRating } from "../lib/me";
+import { saveLocalGame } from "../lib/history";
+
+export function BotPlay({ id, query }: { id: string; query: URLSearchParams }) {
+  const bot = botById(id);
+  if (!bot) return <NotFound />;
+  return <BotPlayInner bot={bot} query={query} key={bot.id + query.toString()} />;
+}
+
+function BotPlayInner({ bot, query }: { bot: Bot; query: URLSearchParams }) {
+  const tc = parseTc(query.get("tc"));
+  const coach = query.get("coach") === "1";
+  const [round, setRound] = useState(0);
+  const [savedId, setSavedId] = useState<string | null>(null);
+  const [userColor] = useState(() => sideForUser(query.get("color")));
+  const color = round % 2 === 0 ? userColor : opposite(userColor);
+  const { session, game } = useMemo(() => {
+    const session = new GameSession(tc);
+    const game = new BotGame(session, bot, opposite(color), myRating(tc), coach);
+    return { session, game };
+  }, [round]);
+  const [, force] = useReducer((n: number, _: number) => n + 1, 0);
+
+  useEffect(() => {
+    const u1 = game.subscribe(() => force(0));
+    const u2 = maia.subscribe(() => force(0));
+    session.begin();
+    game.start();
+    const u3 = session.subscribe(() => {
+      if (session.end && !saved.current) {
+        saved.current = true;
+        const g = saveLocalGame(session, { opponent: bot.name, opponentId: bot.id, opponentRating: bot.elo, color, kind: coach ? "coach" : "bot" });
+        setSavedId(g?.id ?? null);
+      }
+    });
+    return () => {
+      u1();
+      u2();
+      u3();
+      game.destroy();
+      session.destroy();
+    };
+  }, [game]);
+  const saved = useRef(false);
+  useEffect(() => { saved.current = false; }, [round]);
+
+  const botInfo = {
+    name: bot.name,
+    rating: ratingLabel(bot.elo),
+    avatar: <Avatar spec={bot.avatar} size={38} title={bot.name} />,
+    sub: tcName(tc),
+  };
+  const you = { name: "You", sub: coach ? "Playing with the coach" : isEstimate(bot.elo) ? "Bot rating is an estimate" : "Casual game" };
+  const loading = !maia.ready && !game.error;
+
+  return (
+    <GameScreen
+      session={session}
+      you={color}
+      white={color === "white" ? you : botInfo}
+      black={color === "black" ? you : botInfo}
+      opponentThinking={game.thinking}
+      premoveTick={game.premoveTick}
+      shapes={game.hintShapes}
+      onUserMove={(u) => session.move(u) !== null}
+      allowDrawOffer={session.plies.length >= 10}
+      onDrawOffer={() => game.respondToDraw()}
+      controls={
+        <>
+        {coach && (
+          <button class="btn-quiet" disabled={session.turn !== color || game.thinking || !!session.end} onClick={() => game.hint()}>
+            <Icon name="bulb" /> Hint
+          </button>
+        )}
+        <button
+            class="btn-quiet"
+            disabled={session.plies.length < 1 || session.turn !== color || game.thinking}
+            onClick={() => {
+              const n = session.turn === color ? 2 : 1;
+              session.takeback(Math.min(n, session.plies.length));
+              game.system("You took back a move.");
+            }}
+          >
+            <Icon name="undo" /> Take back
+          </button>
+        </>
+      }
+      side={
+        <>
+          {coach && <CoachPanel notes={game.coachNotes} />}
+          <BotChat bot={bot} messages={game.messages} loading={loading} progress={maia.progress} error={game.error ?? maia.error} />
+        </>
+      }
+      endActions={
+        <>
+          <button class="btn" onClick={() => { setSavedId(null); setRound(round + 1); }}>Rematch</button>
+          {savedId && <a class="btn" href={`/analysis?local=${savedId}`}>Review with the coach</a>}
+          <a class="btn-quiet" href="/bots">Other bots</a>
+        </>
+      }
+    />
+  );
+}
+
+function CoachPanel({ notes }: { notes: CoachNote[] }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.scrollTop = ref.current.scrollHeight;
+  }, [notes.length]);
+  return (
+    <section class="panel coach-panel coach-live" aria-label="Coach">
+      <div class="coach-head">
+        <span class="coach-mark" aria-hidden="true"><Icon name="coach" /></span>
+        <div>
+          <div class="coach-title">Coach</div>
+          <div class="coach-sub">Every comment comes from Stockfish's analysis.</div>
+        </div>
+      </div>
+      <div class="coach-notes" ref={ref} aria-live="polite">
+        {notes.map((n) => (
+          <p class={"coach-note " + n.kind}>{n.text}</p>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function BotChat({ bot, messages, loading, progress, error }: { bot: Bot; messages: ChatMessage[]; loading: boolean; progress: number; error: string | null }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.scrollTop = ref.current.scrollHeight;
+  }, [messages.length]);
+  return (
+    <section class="chat panel-flat" aria-label={`Chat with ${bot.name}`}>
+      <header class="chat-head">
+        <Avatar spec={bot.avatar} size={44} title={bot.name} />
+        <div>
+          <div class="chat-name">{bot.name} <span class="muted">{ratingLabel(bot.elo)}</span></div>
+          <div class="chat-tag">{bot.tagline}</div>
+        </div>
+      </header>
+      {error && <div class="error chat-error">{error}</div>}
+      {loading && (
+        <div class="loading-bar" role="progressbar" aria-valuenow={Math.round(progress * 100)} aria-valuemin={0} aria-valuemax={100}>
+          <span style={{ width: `${Math.max(4, progress * 100)}%` }} />
+          <em>Loading {bot.name}'s brain (Maia-3, about 22 MB, cached after the first time)</em>
+        </div>
+      )}
+      <div class="chat-log" ref={ref} aria-live="polite">
+        {messages.map((m) => (
+          <p class={"chat-line " + m.from}>{m.text}</p>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+export { tcParam };

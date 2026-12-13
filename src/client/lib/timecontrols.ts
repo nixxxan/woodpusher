@@ -21,7 +21,7 @@ export function parseTc(s: string | null | undefined): TimeControl | null {
   if (!m) return null;
   const initial = Math.min(10800, parseInt(m[1], 10));
   const increment = Math.min(180, parseInt(m[2], 10));
-  if (initial === 0 && increment === 0) return null;
+  if (initial === 0) return null; // a clock needs starting time
   return { initial, increment };
 }
 

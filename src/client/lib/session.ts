@@ -59,7 +59,8 @@ export class GameSession {
     return this.plies.map((p) => p.uci);
   }
   fenAt(ply: number): string {
-    return ply === 0 ? this.startFen : this.plies[ply - 1].fen;
+    const n = Math.max(0, Math.min(ply, this.plies.length));
+    return n === 0 ? this.startFen : this.plies[n - 1].fen;
   }
 
   timeLeft(side: Color, now = performance.now()): number | null {
@@ -71,13 +72,14 @@ export class GameSession {
     if (this.started) return;
     this.started = true;
     playSound("start");
-    this.tick();
+    this.ensureTicking();
   }
 
   /** Attempt a move in UCI. Returns the Move or null if illegal / game over. */
   move(uci: string): Move | null {
     if (this.end) return null;
     const now = performance.now();
+    if (this.checkFlag(now)) return null;
     const mover = this.turn;
     const before = this.clock ? remaining(this.clock, mover, now) : 0;
     const m = tryUci(this.chess, uci);
@@ -88,11 +90,12 @@ export class GameSession {
       // Clocks start once both sides have made their first move (as on most
       // online servers), so nobody loses time while the game is loading.
       const n = this.plies.length;
-      if (n === 1) this.clock = start(this.clock, "white", now);
+      if (n === 1) this.clock = start(this.clock, this.turn, now);
       else if (n >= 2) {
+        spent = Math.max(0, before - remaining(this.clock, mover, now));
         this.clock = press(this.clock, now);
-        spent = Math.max(0, before - this.clock[mover] + this.clock.inc);
       }
+      this.ensureTicking();
     }
     this.plies.push({
       san: m.san,
@@ -133,39 +136,62 @@ export class GameSession {
   /** Take back the last `n` plies (only for casual bot games). */
   takeback(n: number) {
     if (this.end) return;
+    const now = performance.now();
+    if (this.clock) this.clock = stop(this.clock, now);
     for (let i = 0; i < n && this.plies.length; i++) {
       this.chess.undo();
       this.plies.pop();
     }
+    // Clocks run again only once both sides have moved, for the side to move.
+    if (this.clock && this.plies.length >= 2) this.clock = start(this.clock, this.turn, now);
+    this.ensureTicking();
     this.emit();
   }
 
   finish(end: GameEnd) {
     this.end = end;
     if (this.clock) this.clock = stop(this.clock, performance.now());
-    if (this.timer !== null) cancelAnimationFrame(this.timer);
-    this.timer = null;
+    this.stopTicking();
     playSound("end");
   }
 
   destroy() {
-    if (this.timer !== null) cancelAnimationFrame(this.timer);
-    this.timer = null;
+    this.stopTicking();
     this.listeners.clear();
+    this.onLowTime = undefined;
+  }
+
+  /** Ends the game if a flag has fallen. Returns true if it did. */
+  private checkFlag(now: number): boolean {
+    if (!this.clock || this.end) return false;
+    const f = flagged(this.clock, now);
+    if (!f) return false;
+    this.clock = stop(this.clock, now);
+    this.finish(timeoutEnd(this.chess, f));
+    this.emit();
+    return true;
+  }
+
+  // A setInterval (not requestAnimationFrame) so flag-fall is still detected
+  // in background tabs; it only runs while a clock is actually running.
+  private ensureTicking() {
+    if (this.timer !== null || this.end || !this.clock?.running) return;
+    this.timer = setInterval(this.tick, 100) as unknown as number;
+    document.addEventListener("visibilitychange", this.tick);
+  }
+  private stopTicking() {
+    if (this.timer !== null) clearInterval(this.timer);
+    this.timer = null;
+    document.removeEventListener("visibilitychange", this.tick);
   }
 
   private lastEmit = 0;
   private tick = () => {
-    if (this.end) return;
+    if (this.end) return this.stopTicking();
     const now = performance.now();
-    if (this.clock && this.clock.running) {
-      const f = flagged(this.clock, now);
-      if (f) {
-        this.clock = stop(this.clock, now);
-        this.finish(timeoutEnd(this.chess, f));
-        this.emit();
-        return;
-      }
+    if (!this.clock?.running) return this.stopTicking();
+    if (this.checkFlag(now)) return;
+    {
       const side = this.clock.running;
       const left = remaining(this.clock, side, now);
       const threshold = Math.min(20_000, (this.tc!.initial * 1000) / 8);
@@ -173,12 +199,11 @@ export class GameSession {
         this.lowTimeWarned[side] = true;
         this.onLowTime?.(side);
       }
-      if (now - this.lastEmit > (left < 10_000 ? 50 : 200)) {
+      if (now - this.lastEmit > (left < 10_000 ? 90 : 190)) {
         this.lastEmit = now;
         this.emit();
       }
     }
-    this.timer = requestAnimationFrame(this.tick);
   };
 
   /** Called once per side when its clock first drops under the warning threshold. */

@@ -45,9 +45,13 @@ export function press(c: ClockState, now: number, addIncrement = true): ClockSta
   const side = c.running;
   const other: Color = side === "white" ? "black" : "white";
   const left = remaining(c, side, now);
+  if (left <= 0) {
+    // Flag already fell: freeze the clock instead of handing over the move.
+    return { ...c, [side]: 0, running: null } as ClockState;
+  }
   return {
     ...c,
-    [side]: left + (addIncrement && left > 0 ? c.inc : 0),
+    [side]: left + (addIncrement ? c.inc : 0),
     running: other,
     since: now,
   } as ClockState;
@@ -59,16 +63,19 @@ export function stop(c: ClockState, now: number): ClockState {
 }
 
 export function flagged(c: ClockState, now: number): Color | null {
-  if (!c.running) return c.white <= 0 ? "white" : c.black <= 0 ? "black" : null;
-  return remaining(c, c.running, now) <= 0 ? c.running : null;
+  if (c.running && remaining(c, c.running, now) <= 0) return c.running;
+  if (c.white <= 0 && c.running !== "white") return "white";
+  if (c.black <= 0 && c.running !== "black") return "black";
+  return null;
 }
 
 export function formatClock(ms: number): string {
   if (ms < 0) ms = 0;
   if (ms < 10_000) {
-    const s = Math.floor(ms / 1000);
-    const t = Math.floor((ms % 1000) / 100);
-    return `0:0${s}.${t}`;
+    // Round tenths up so "0:00.0" only shows once the flag has actually fallen.
+    const tenths = Math.ceil(ms / 100);
+    if (tenths >= 100) return "0:10";
+    return `0:0${Math.floor(tenths / 10)}.${tenths % 10}`;
   }
   const total = Math.ceil(ms / 1000);
   const h = Math.floor(total / 3600);

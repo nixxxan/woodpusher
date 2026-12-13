@@ -26,16 +26,19 @@ export function loadSounds(): Promise<void> {
   const c = ensureContext();
   if (!c) return Promise.resolve();
   loading = Promise.all(
-    NAMES.map(async (n) => {
+    NAMES.filter((n) => !buffers.has(n)).map(async (n) => {
       try {
         const res = await fetch(`/sounds/${n}.mp3`);
-        const data = await res.arrayBuffer();
-        buffers.set(n, await c.decodeAudioData(data));
+        if (!res.ok) throw new Error(String(res.status));
+        buffers.set(n, await c.decodeAudioData(await res.arrayBuffer()));
       } catch {
-        /* sound is optional */
+        /* sound is optional; a later call retries */
       }
     }),
-  ).then(() => undefined);
+  ).then(() => {
+    // Allow another attempt if anything failed (e.g. a flaky connection).
+    if (buffers.size < NAMES.length) loading = null;
+  });
   return loading;
 }
 
@@ -49,12 +52,19 @@ export function unlockAudio() {
 export function playSound(name: SoundName) {
   if (!settings.get().sound) return;
   const c = ensureContext();
-  const buf = buffers.get(name);
-  if (!c || !buf) {
-    void loadSounds();
-    return;
-  }
-  if (c.state === "suspended") void c.resume();
+  if (!c) return;
+  if (c.state === "running" && buffers.has(name)) return start(c, buffers.get(name)!);
+  // Not ready yet (first sound after the unlocking tap, or still loading):
+  // wait briefly, then play only if it is still timely. Never queue sounds
+  // that would burst out together later.
+  const asked = performance.now();
+  void Promise.all([loadSounds(), c.state === "running" ? null : c.resume().catch(() => {})]).then(() => {
+    const buf = buffers.get(name);
+    if (buf && c.state === "running" && performance.now() - asked < 700) start(c, buf);
+  });
+}
+
+function start(c: AudioContext, buf: AudioBuffer) {
   const src = c.createBufferSource();
   src.buffer = buf;
   const gain = c.createGain();

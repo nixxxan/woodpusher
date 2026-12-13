@@ -17,8 +17,8 @@ export interface GameScreenProps {
   black: PlayerInfo;
   /** True while the opponent (bot / remote) is computing. */
   opponentThinking?: boolean;
-  /** Called when the user makes a move on the board. */
-  onUserMove?: (uci: string) => void;
+  /** Called when the user makes a move on the board; return false if refused. */
+  onUserMove?: (uci: string) => boolean | void;
   /** Extra buttons in the control bar. */
   controls?: ComponentChildren;
   /** Panel shown beside the move list (chat, coach). */
@@ -30,6 +30,7 @@ export interface GameScreenProps {
   allowDrawOffer?: boolean;
   onDrawOffer?: () => void;
   onResign?: () => void;
+  onAbort?: () => void;
   moveLabels?: (string | undefined)[];
   /** Flip the board for the side to move in pass-and-play. */
   autoFlip?: boolean;
@@ -40,22 +41,33 @@ export function GameScreen(p: GameScreenProps) {
   const [, force] = useReducer((n: number, _a: number) => n + 1, 0);
   const [viewPly, setViewPly] = useState<number | null>(null); // null = follow live
   const [flipped, setFlipped] = useState(false);
-  const [confirmResign, setConfirmResign] = useState(false);
+  const [confirm, setConfirm] = useState<"resign" | "abort" | null>(null);
 
   useEffect(() => s.subscribe(() => force(0)), [s]);
   useEffect(() => {
+    // A new game resets local view state.
+    setViewPly(null);
+    setConfirm(null);
+  }, [s]);
+  useEffect(() => {
     // A new move snaps the view back to live.
     setViewPly(null);
+    if (confirm === "abort" && s.plies.length >= 2) setConfirm(null);
   }, [s.plies.length]);
 
   useEffect(() => {
     s.onLowTime = (side) => {
       if (p.you === "both" || side === p.you) playSound("lowtime");
     };
+    return () => {
+      s.onLowTime = undefined;
+    };
   }, [s, p.you]);
 
   const live = s.plies.length;
-  const ply = viewPly ?? live;
+  // Clamp during render: a takeback or new game can shrink the history.
+  const ply = viewPly === null ? live : Math.min(viewPly, live);
+  const goTo = (n: number) => setViewPly(n >= live ? null : Math.max(0, n));
   const fen = s.fenAt(ply);
   const last = ply > 0 ? s.plies[ply - 1] : null;
   const isLive = ply === live;
@@ -67,9 +79,10 @@ export function GameScreen(p: GameScreenProps) {
   const now = performance.now();
   const lowAt = s.tc ? Math.min(20_000, (s.tc.initial * 1000) / 8) : 0;
 
+  const lastUci = s.plies[s.plies.length - 1]?.uci;
   const moves: MoveRow[] = useMemo(
     () => s.plies.map((pl, i) => ({ san: pl.san, label: p.moveLabels?.[i], labelClass: labelClass(p.moveLabels?.[i]) })),
-    [s.plies.length, p.moveLabels],
+    [s, s.plies.length, lastUci, p.moveLabels],
   );
 
   // Keyboard navigation.
@@ -77,10 +90,17 @@ export function GameScreen(p: GameScreenProps) {
   plyRef.current = ply;
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).closest("input,textarea")) return;
-      if (e.key === "ArrowLeft") setViewPly(Math.max(0, plyRef.current - 1));
-      else if (e.key === "ArrowRight") setViewPly(Math.min(s.plies.length, plyRef.current + 1));
-      else if (e.key === "f") setFlipped((f) => !f);
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if ((e.target as Element | null)?.closest?.("input,textarea,select,[contenteditable]")) return;
+      const liveNow = s.plies.length;
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        setViewPly(Math.max(0, plyRef.current - 1));
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        const n = plyRef.current + 1;
+        setViewPly(n >= liveNow ? null : n);
+      } else if (e.key === "f") setFlipped((f) => !f);
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
@@ -122,19 +142,20 @@ export function GameScreen(p: GameScreenProps) {
       </div>
       <div class="game-side-col">
         <div class="side-panel">
-          <MoveList moves={moves} current={ply} onSelect={(n) => setViewPly(n)} />
+          <MoveList moves={moves} current={ply} onSelect={goTo} />
           <NavButtons
             ply={ply}
             max={live}
-            onGo={(n) => setViewPly(Math.max(0, Math.min(live, n)))}
+            onGo={goTo}
             extra={
               <button aria-label="Flip board" title="Flip board (f)" onClick={() => setFlipped((f) => !f)}>
                 <Icon name="flip" />
               </button>
             }
           />
+          <div class="sr-only" role="status" aria-live="polite">{s.end ? describeEnd(s.end) : ""}</div>
           {s.end ? (
-            <div class="end-panel" role="status">
+            <div class="end-panel">
               <div class="end-result">{s.end.result === "*" ? "—" : s.end.result.replace("1/2", "½").replace("1/2", "½")}</div>
               <div class="end-reason">{describeEnd(s.end)}</div>
               <div class="end-actions">{p.endActions}</div>
@@ -147,16 +168,20 @@ export function GameScreen(p: GameScreenProps) {
                   <Icon name="half" /> Offer draw
                 </button>
               )}
-              {confirmResign ? (
+              {confirm ? (
                 <span class="confirm">
-                  Resign?
-                  <button class="btn-danger" onClick={() => { setConfirmResign(false); doResign(); }}>Yes</button>
-                  <button class="btn-quiet" onClick={() => setConfirmResign(false)}>No</button>
+                  {confirm === "abort" ? "Abort the game?" : "Resign?"}
+                  <button class="btn-danger" onClick={() => { const c = confirm; setConfirm(null); act(c); }}>Yes</button>
+                  <button class="btn-quiet" onClick={() => setConfirm(null)}>No</button>
                 </span>
               ) : (
                 <button
                   class="btn-quiet"
-                  onClick={() => (settings.get().confirmResign ? setConfirmResign(true) : doResign())}
+                  onClick={() => {
+                    const c = s.plies.length < 2 ? "abort" : "resign";
+                    if (settings.get().confirmResign) setConfirm(c);
+                    else act(c);
+                  }}
                 >
                   <Icon name="flag" /> {s.plies.length < 2 ? "Abort" : "Resign"}
                 </button>
@@ -169,9 +194,13 @@ export function GameScreen(p: GameScreenProps) {
     </div>
   );
 
-  function doResign() {
-    if (s.plies.length < 2) s.abort();
-    else if (p.onResign) p.onResign();
+  function act(kind: "resign" | "abort") {
+    if (kind === "abort") {
+      // Only abort while it's still allowed; never silently turn it into a resignation.
+      if (s.plies.length < 2) (p.onAbort ? p.onAbort() : s.abort());
+      return;
+    }
+    if (p.onResign) p.onResign();
     else s.resign(p.you === "both" ? s.turn : p.you);
   }
 }

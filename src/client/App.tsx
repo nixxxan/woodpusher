@@ -5,6 +5,10 @@ import { Icon } from "./components/GameParts";
 import { Home } from "./pages/Home";
 import { LocalPlay } from "./pages/LocalPlay";
 import { NotFound } from "./pages/NotFound";
+import { Bots } from "./pages/Bots";
+import { BotPlay } from "./pages/BotPlay";
+import { AboutBots } from "./pages/AboutBots";
+import { Analysis } from "./pages/Analysis";
 
 interface Route {
   path: string;
@@ -16,6 +20,10 @@ interface Route {
 export const routes: Route[] = [
   { path: "/", view: () => <Home />, title: "Woodpusher — play chess" },
   { path: "/play/local", view: (_, q) => <LocalPlay query={q} />, title: "Same-device game", wide: true },
+  { path: "/bots", view: () => <Bots />, title: "Bots" },
+  { path: "/about/bots", view: () => <AboutBots />, title: "How the bots work" },
+  { path: "/play/bot/:id", view: (p, q) => <BotPlay id={p.id} query={q} />, title: "Bot game", wide: true },
+  { path: "/analysis", view: (_p, q) => <Analysis query={q} />, title: "Analysis", wide: true },
 ];
 
 export function App() {

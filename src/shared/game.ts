@@ -81,22 +81,36 @@ export function positionEnd(chess: Chess): GameEnd | null {
 }
 
 /**
- * Can `side` possibly deliver mate with the material it has? Used for the
- * FIDE rule: a player whose flag falls draws if the opponent cannot mate by
- * any series of legal moves. We use the common conservative approximation:
- * a lone king, or king + single minor piece, cannot mate.
+ * Can `side` possibly deliver mate by some sequence of legal moves? Used
+ * for the FIDE rule: if a player's flag falls and the opponent cannot mate
+ * by any series of legal moves, the game is drawn.
+ * Follows the same reasoning as Lichess: a lone knight can only mate if the
+ * defender has a piece that can block its own king; bishops only mate if
+ * bishops of both square colours exist or the defender has blockers.
  */
 export function hasMatingMaterial(chess: Chess, side: Color): boolean {
-  const c = side === "white" ? "w" : "b";
-  let minors = 0;
-  for (const row of chess.board()) {
-    for (const sq of row) {
-      if (!sq || sq.color !== c) continue;
-      if (sq.type === "p" || sq.type === "q" || sq.type === "r") return true;
-      if (sq.type === "b" || sq.type === "n") minors++;
-    }
-  }
-  return minors >= 2;
+  const me = side === "white" ? "w" : "b";
+  const mine = { p: 0, n: 0, b: 0, r: 0, q: 0 };
+  const theirs = { p: 0, n: 0, b: 0, r: 0, q: 0 };
+  const bishopColours = new Set<number>();
+  chess.board().forEach((row, r) =>
+    row.forEach((sq, f) => {
+      if (!sq || sq.type === "k") return;
+      const bag = sq.color === me ? mine : theirs;
+      bag[sq.type as keyof typeof bag]++;
+      if (sq.type === "b") bishopColours.add((r + f) % 2);
+    }),
+  );
+  if (mine.p || mine.r || mine.q) return true;
+  const theirTotal = theirs.p + theirs.n + theirs.b + theirs.r + theirs.q;
+  if (mine.n === 0 && mine.b === 0) return false;
+  if (mine.n > 0 && mine.b > 0) return true;
+  if (mine.n >= 2) return true; // mate is possible (not forced) with two knights
+  if (mine.n === 1) return theirTotal > 0;
+  // only bishops: need both square colours somewhere, or a defender piece
+  // other than same-coloured bishops to block with.
+  if (bishopColours.size > 1) return true;
+  return theirs.p + theirs.n + theirs.r + theirs.q > 0;
 }
 
 export function timeoutEnd(chess: Chess, flaggedSide: Color): GameEnd {

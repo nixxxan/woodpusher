@@ -3,16 +3,30 @@ import { GameSession } from "../lib/session";
 import { GameScreen } from "../components/GameScreen";
 import { parseTc, tcName } from "../lib/timecontrols";
 import { navigate } from "../lib/router";
+import { saveLocalGame } from "../lib/history";
 
 export function LocalPlay({ query }: { query: URLSearchParams }) {
   const tc = parseTc(query.get("tc"));
   const [n, setN] = useState(0);
-  const session = useMemo(() => new GameSession(tc), [n]);
+  const tcKey = query.get("tc");
+  const session = useMemo(() => new GameSession(tc), [n, tcKey]);
   useEffect(() => {
     session.begin();
-    return () => session.destroy();
+    let saved = false;
+    const off = session.subscribe(() => {
+      if (session.end && !saved) {
+        saved = true;
+        const g = saveLocalGame(session, { opponent: "Same device", color: "white", kind: "local" });
+        setSavedId(g?.id ?? null);
+      }
+    });
+    return () => {
+      off();
+      session.destroy();
+    };
   }, [session]);
   const [autoFlip, setAutoFlip] = useState(false);
+  const [savedId, setSavedId] = useState<string | null>(null);
 
   return (
     <GameScreen
@@ -21,7 +35,7 @@ export function LocalPlay({ query }: { query: URLSearchParams }) {
       autoFlip={autoFlip}
       white={{ name: "White", sub: tcName(tc) }}
       black={{ name: "Black", sub: "Same device" }}
-      onUserMove={(u) => session.move(u)}
+      onUserMove={(u) => session.move(u) !== null}
       allowDrawOffer
       onDrawOffer={() => session.drawByAgreement()}
       controls={
@@ -32,7 +46,8 @@ export function LocalPlay({ query }: { query: URLSearchParams }) {
       }
       endActions={
         <>
-          <button class="btn" onClick={() => setN(n + 1)}>Play again</button>
+          <button class="btn" onClick={() => { setSavedId(null); setN(n + 1); }}>Play again</button>
+          {savedId && <a class="btn-quiet" href={`/analysis?local=${savedId}`}>Review</a>}
           <button class="btn-quiet" onClick={() => navigate("/")}>Home</button>
         </>
       }
